@@ -31,6 +31,7 @@ class GenerationReport:
     lineage_survival: float
     best_organism_id: str
     hybrid_count: int = 0
+    cross_specialization_matings: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -47,6 +48,7 @@ class GenerationReport:
             "lineage_survival": self.lineage_survival,
             "best_organism_id": self.best_organism_id,
             "hybrid_count": self.hybrid_count,
+            "cross_specialization_matings": self.cross_specialization_matings,
         }
 
 
@@ -70,11 +72,7 @@ class Population:
         self._id_set.add(org.id)
         self.organisms.append(org)
 
-    def initialize(
-        self,
-        specializations: Optional[List[str]] = None,
-    ) -> None:
-        """Create initial population with optional distinct specializations."""
+    def initialize(self, specializations: Optional[List[str]] = None) -> None:
         self.organisms.clear()
         self._id_set.clear()
         n = self.config.population_size
@@ -88,11 +86,8 @@ class Population:
             else:
                 spec = self.rng.choice(specs)
             g = Genome.create_minimal(
-                self.config.input_size,
-                self.config.output_size,
-                self.innov,
-                self.rng,
-                specialization=spec,
+                self.config.input_size, self.config.output_size,
+                self.innov, self.rng, specialization=spec,
             )
             self.breeding.mutate(g)
             org = Organism(genome=g, generation=0, seed=self.rng.randint(0, 2**31 - 1))
@@ -108,17 +103,16 @@ class Population:
             self.evaluator.evaluate(org, self.generation)
 
     def step(self) -> GenerationReport:
-        """Advance one generation: select → breed → evaluate → speciate."""
         cfg = self.config
         elites = self.selection.elites(self.organisms)
         n_offspring = cfg.population_size - len(elites)
         pairs = self.selection.select_parents(
             self.organisms, n_offspring, prefer_compatible=True, breeding_engine=self.breeding
         )
-
         new_orgs: List[Organism] = []
         mutation_count = 0
         hybrid_count = 0
+        cross_spec_count = 0
         for e in elites:
             child = e.clone(new_id=True)
             child.generation = self.generation + 1
@@ -127,38 +121,33 @@ class Population:
             child.ancestry.generation = self.generation + 1
             child.ancestry.inheritance_notes = {"elite": "true"}
             new_orgs.append(child)
-
         for p1, p2 in pairs:
             child = self.breeding.reproduce(p1, p2, self.generation + 1)
             mutation_count += len(child.ancestry.mutation_events)
-            t1 = p1.genome.traits.get("specialization")
-            t2 = p2.genome.traits.get("specialization")
-            if t1 and t2 and t1.allele != t2.allele:
+            notes = child.ancestry.inheritance_notes
+            if notes.get("cross_spec_mating") == "true":
+                cross_spec_count += 1
+            if notes.get("mixed_inheritance") == "true":
                 hybrid_count += 1
-                child.ancestry.inheritance_notes["hybrid"] = f"{t1.allele}+{t2.allele}"
             new_orgs.append(child)
-
         self.organisms = []
         self._id_set.clear()
         for o in new_orgs:
             self._register(o)
-
         self.generation += 1
         self._evaluate_all()
         self.speciation.speciate(self.organisms, self.generation)
         self.speciation.apply_fitness_sharing(self.organisms)
         self.speciation.cull_stagnant()
-
-        report = self._report(mutation_count, len(pairs), hybrid_count)
+        report = self._report(mutation_count, len(pairs), hybrid_count, cross_spec_count)
         self.history.append(report)
         return report
 
-    def _report(self, mutation_count: int, reproductions: int, hybrid_count: int) -> GenerationReport:
+    def _report(self, mutation_count: int, reproductions: int, hybrid_count: int, cross_spec_count: int = 0) -> GenerationReport:
         fits = [o.adjusted_fitness for o in self.organisms]
         best = max(self.organisms, key=lambda o: o.adjusted_fitness)
         hashes = {o.genome.structural_hash() for o in self.organisms}
         diversity = len(hashes) / max(len(self.organisms), 1)
-
         trait_freq: Dict[str, float] = {}
         for name in ("prediction_bias", "exploration", "energy_efficiency"):
             vals = [o.genome.traits[name].value for o in self.organisms if name in o.genome.traits]
@@ -167,10 +156,8 @@ class Population:
         for allele in ("predictor", "adapter", "general"):
             count = sum(1 for s in specs if s and s.allele == allele)
             trait_freq[f"spec_{allele}"] = count / max(len(self.organisms), 1)
-
         with_parents = sum(1 for o in self.organisms if o.parent_ids)
         lineage_survival = with_parents / max(len(self.organisms), 1)
-
         return GenerationReport(
             generation=self.generation,
             population_size=len(self.organisms),
@@ -185,6 +172,7 @@ class Population:
             lineage_survival=lineage_survival,
             best_organism_id=best.id,
             hybrid_count=hybrid_count,
+            cross_specialization_matings=cross_spec_count,
         )
 
     def run(self, generations: Optional[int] = None) -> List[GenerationReport]:
@@ -197,10 +185,7 @@ class Population:
         return reports
 
     def find_hybrids(self) -> List[Organism]:
-        return [
-            o for o in self.organisms
-            if o.ancestry.inheritance_notes.get("hybrid")
-        ]
+        return [o for o in self.organisms if o.ancestry.inheritance_notes.get("hybrid")]
 
     def summary(self) -> str:
         lines = [f"Population gen={self.generation} size={len(self.organisms)}"]
