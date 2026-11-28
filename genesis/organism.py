@@ -20,10 +20,7 @@ class AncestryRecord:
 
 
 class Organism:
-    """
-    A living neural organism with stable identity, genome, fitness,
-    and complete ancestry metadata.
-    """
+    """A living neural organism with stable identity, genome, fitness, and ancestry."""
 
     def __init__(
         self,
@@ -43,11 +40,12 @@ class Organism:
             parent_ids=self.parent_ids,
             generation=generation,
         )
-        self.fitness: Optional[Any] = None          # FitnessVector
+        self.fitness: Optional[Any] = None
         self.adjusted_fitness: float = 0.0
         self.species_id: Optional[int] = None
         self._phenotype = None
         self.alive: bool = True
+        self.inheritance_report = None
 
     @property
     def phenotype(self):
@@ -119,17 +117,33 @@ class Organism:
             org.fitness = FitnessVector.from_dict(d["fitness"])
         return org
 
-    def shared_ancestry_depth(self, other: "Organism") -> int:
-        """Approximate shared ancestry depth (0 = unrelated)."""
+    def shared_ancestry_depth(self, other: "Organism", max_depth: int = 2) -> int:
+        """Bounded pedigree overlap depth."""
         if not self.parent_ids or not other.parent_ids:
             return 0
-        # simple check: identical parents or overlapping
         s1 = set(self.parent_ids)
         s2 = set(other.parent_ids)
         if s1 & s2:
             return 1
-        # deeper would require full pedigree graph; v0.1 keeps it shallow
+        if max_depth < 2:
+            return 0
+        gp1 = set(getattr(self, "_grandparent_ids", ()) or ())
+        gp2 = set(getattr(other, "_grandparent_ids", ()) or ())
+        if not gp1 and hasattr(self, "pedigree") and self.pedigree:
+            gp1 = set(self.pedigree.get(1, []))
+        if not gp2 and hasattr(other, "pedigree") and other.pedigree:
+            gp2 = set(other.pedigree.get(1, []))
+        if gp1 & s2 or gp2 & s1 or gp1 & gp2:
+            return 2
         return 0
+
+    def record_pedigree(self, parent_organisms: list) -> None:
+        self.pedigree = {0: list(self.parent_ids)}
+        gps = []
+        for p in parent_organisms:
+            gps.extend(list(p.parent_ids))
+        self.pedigree[1] = gps
+        self._grandparent_ids = tuple(gps)
 
     def __repr__(self) -> str:
         fit = f"{self.adjusted_fitness:.3f}" if self.fitness else "None"
