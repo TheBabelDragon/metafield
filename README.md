@@ -80,6 +80,26 @@ Optional flags for lattice run:
 - Efficient continuous mode (`--continuous`) with configurable system summaries
 - Aurora environment feed (read-only drive force from swarm sensing)
 - Physical Field Substrate (optical body schema, FieldMemoryStore, active_probe)
+- **MetaField Genesis** — breeding-first artificial heredity and neural population engine (see below)
+
+---
+
+## MetaField Genesis
+
+Breeding-first artificial heredity and neural population engine. Organisms carry genomes (nodes, connections, heritable traits), reproduce via real crossover + mutation, form species by genetic compatibility, and are scored with multi-objective fitness against an isolated simulated field.
+
+```bash
+# 100 organisms, 10 generations, two parental specializations
+python examples/genesis_breeding_demo.py --pop 100 --gens 10 --seed 42
+
+# focused tests
+python -m pytest tests/test_genesis.py -q
+```
+
+Architecture: `docs/GENESIS.md` / `docs/GENESIS_ARCHITECTURE.md`  
+Package: `genesis/` (Genome, Organism, Population, BreedingEngine, SelectionEngine, SpeciationEngine, FitnessEvaluator)
+
+Genesis is simulation-only and default-deny for external actions. It does not depend on Throne Room or physical hardware.
 
 ---
 
@@ -107,6 +127,7 @@ See `aurora_mods/metafield_sensing/`, `INTEGRATION_PLAN.md`, `HYBRID_VISION.md`,
 | `AttractorDynamics` | Persistent basins on the latent manifold |
 | `AuroraFeed` | Read-only environment drive from the swarm |
 | `active_probe` | Suggest next excitation from field memory |
+| `genesis` | Breeding-first neural population engine |
 
 ---
 
