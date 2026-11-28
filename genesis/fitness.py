@@ -3,6 +3,7 @@ Multi-objective fitness for MetaField Genesis.
 
 Fitness is evaluated against a simulated field environment that does
 not mutate shared live state. All evaluations use explicit seeds.
+Specialization is reported via traits; it does not inject task-score bonuses.
 """
 
 from __future__ import annotations
@@ -44,7 +45,6 @@ class FitnessVector:
         return total / max(weight_sum, 1e-8)
 
     def dominates(self, other: "FitnessVector") -> bool:
-        """Pareto domination (all >= and at least one >)."""
         self_d = asdict(self)
         other_d = asdict(other)
         ge = all(self_d[k] >= other_d[k] for k in self_d)
@@ -60,10 +60,7 @@ class FitnessVector:
 
 
 class FieldEnvironment:
-    """
-    Deterministic simulated field for organism evaluation.
-    Produces observation sequences; does not touch live MetaField state.
-    """
+    """Deterministic simulated field for organism evaluation."""
 
     def __init__(self, input_size: int = 8, output_size: int = 4, seed: int = 0):
         self.input_size = input_size
@@ -174,13 +171,9 @@ class FitnessEvaluator:
         if "exploration" in organism.genome.traits:
             novelty = 0.3 + 0.7 * organism.genome.traits["exploration"].value
 
+        # Specialization is reported separately; do not inject arbitrary
+        # bonuses into measured task fitness.
         gen_score = sum(pred_scores) / len(pred_scores)
-        if "specialization" in organism.genome.traits:
-            spec = organism.genome.traits["specialization"]
-            if spec.allele == "predictor":
-                gen_score *= 1.0 + 0.15 * spec.value
-            elif spec.allele == "adapter":
-                adapt_scores = [a * (1.0 + 0.15 * spec.value) for a in adapt_scores]
 
         fv = FitnessVector(
             prediction=sum(pred_scores) / len(pred_scores),
