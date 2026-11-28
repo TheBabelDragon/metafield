@@ -1,0 +1,136 @@
+"""Organism: genotype + phenotype + identity + ancestry."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import List, Optional, Dict, Any, Tuple
+import uuid
+import random
+
+from .genome import Genome, InnovationTracker
+
+
+@dataclass
+class AncestryRecord:
+    parent_ids: Tuple[str, ...]
+    generation: int
+    crossover_innovations: List[int] = field(default_factory=list)
+    mutation_events: List[str] = field(default_factory=list)
+    inheritance_notes: Dict[str, str] = field(default_factory=dict)
+
+
+class Organism:
+    """
+    A living neural organism with stable identity, genome, fitness,
+    and complete ancestry metadata.
+    """
+
+    def __init__(
+        self,
+        genome: Genome,
+        organism_id: Optional[str] = None,
+        generation: int = 0,
+        parent_ids: Optional[Tuple[str, ...]] = None,
+        seed: Optional[int] = None,
+        ancestry: Optional[AncestryRecord] = None,
+    ):
+        self.id = organism_id or str(uuid.uuid4())
+        self.genome = genome
+        self.generation = generation
+        self.parent_ids: Tuple[str, ...] = parent_ids or ()
+        self.seed = seed if seed is not None else random.randint(0, 2**31 - 1)
+        self.ancestry = ancestry or AncestryRecord(
+            parent_ids=self.parent_ids,
+            generation=generation,
+        )
+        self.fitness: Optional[Any] = None          # FitnessVector
+        self.adjusted_fitness: float = 0.0
+        self.species_id: Optional[int] = None
+        self._phenotype = None
+        self.alive: bool = True
+
+    @property
+    def phenotype(self):
+        if self._phenotype is None:
+            self._phenotype = self.genome.express_network()
+        return self._phenotype
+
+    def invalidate_phenotype(self) -> None:
+        self._phenotype = None
+
+    def clone(self, new_id: bool = True) -> "Organism":
+        g = self.genome.copy()
+        return Organism(
+            genome=g,
+            organism_id=str(uuid.uuid4()) if new_id else self.id,
+            generation=self.generation,
+            parent_ids=self.parent_ids,
+            seed=self.seed,
+            ancestry=AncestryRecord(
+                parent_ids=self.parent_ids,
+                generation=self.generation,
+                crossover_innovations=list(self.ancestry.crossover_innovations),
+                mutation_events=list(self.ancestry.mutation_events),
+                inheritance_notes=dict(self.ancestry.inheritance_notes),
+            ),
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "generation": self.generation,
+            "parent_ids": list(self.parent_ids),
+            "seed": self.seed,
+            "genome": self.genome.to_dict(),
+            "species_id": self.species_id,
+            "adjusted_fitness": self.adjusted_fitness,
+            "ancestry": {
+                "parent_ids": list(self.ancestry.parent_ids),
+                "generation": self.ancestry.generation,
+                "crossover_innovations": self.ancestry.crossover_innovations,
+                "mutation_events": self.ancestry.mutation_events,
+                "inheritance_notes": self.ancestry.inheritance_notes,
+            },
+            "fitness": None if self.fitness is None else self.fitness.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "Organism":
+        from .fitness import FitnessVector
+        org = cls(
+            genome=Genome.from_dict(d["genome"]),
+            organism_id=d["id"],
+            generation=d["generation"],
+            parent_ids=tuple(d.get("parent_ids", [])),
+            seed=d.get("seed"),
+        )
+        org.species_id = d.get("species_id")
+        org.adjusted_fitness = d.get("adjusted_fitness", 0.0)
+        if d.get("ancestry"):
+            a = d["ancestry"]
+            org.ancestry = AncestryRecord(
+                parent_ids=tuple(a.get("parent_ids", [])),
+                generation=a.get("generation", 0),
+                crossover_innovations=list(a.get("crossover_innovations", [])),
+                mutation_events=list(a.get("mutation_events", [])),
+                inheritance_notes=dict(a.get("inheritance_notes", {})),
+            )
+        if d.get("fitness"):
+            org.fitness = FitnessVector.from_dict(d["fitness"])
+        return org
+
+    def shared_ancestry_depth(self, other: "Organism") -> int:
+        """Approximate shared ancestry depth (0 = unrelated)."""
+        if not self.parent_ids or not other.parent_ids:
+            return 0
+        # simple check: identical parents or overlapping
+        s1 = set(self.parent_ids)
+        s2 = set(other.parent_ids)
+        if s1 & s2:
+            return 1
+        # deeper would require full pedigree graph; v0.1 keeps it shallow
+        return 0
+
+    def __repr__(self) -> str:
+        fit = f"{self.adjusted_fitness:.3f}" if self.fitness else "None"
+        return f"Organism(id={self.id[:8]}… gen={self.generation} fit={fit} spp={self.species_id})"
