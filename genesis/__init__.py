@@ -12,6 +12,7 @@ from .selection import SelectionEngine
 from .fitness import FitnessVector, FitnessEvaluator, MultiObjectiveFitness
 from .speciation import Species, SpeciationEngine
 from .config import GenesisConfig
+from .provenance import InheritanceReport, GeneProvenance
 
 __all__ = [
     "Genome",
@@ -29,6 +30,8 @@ __all__ = [
     "Species",
     "SpeciationEngine",
     "GenesisConfig",
+    "InheritanceReport",
+    "GeneProvenance",
 ]
 
 __version__ = "0.1.0"
