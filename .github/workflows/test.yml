@@ -28,7 +28,7 @@ jobs:
         env:
           PYTHONPATH: "."
         run: |
-          python -m pytest tests/test_evidence_contract.py tests/test_scarcity_clock.py -q --tb=line || true
+          python -m pytest tests/test_evidence_contract.py tests/test_scarcity_clock.py -q --tb=line
       - name: Deterministic breeding smoke
         env:
           PYTHONPATH: "."
