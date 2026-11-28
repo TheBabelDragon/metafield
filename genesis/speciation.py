@@ -51,13 +51,11 @@ class SpeciationEngine:
 
     def speciate(self, organisms: List[Organism], generation: int) -> List[Species]:
         """Assign every organism to a species; create new species as needed."""
-        # clear membership but keep species shells for representatives
         for sp in self.species.values():
             sp.members = []
 
         for org in organisms:
             placed = False
-            # try existing species (compare to representative)
             for sp in self.species.values():
                 if sp.representative is None:
                     continue
@@ -71,12 +69,10 @@ class SpeciationEngine:
             if not placed:
                 self._new_species(org, generation)
 
-        # remove empty species
         empty = [sid for sid, sp in self.species.items() if not sp.members]
         for sid in empty:
             del self.species[sid]
 
-        # update representatives and stagnation
         for sp in self.species.values():
             old_best = sp.best_fitness
             sp.update_representative()
@@ -88,13 +84,23 @@ class SpeciationEngine:
         return list(self.species.values())
 
     def apply_fitness_sharing(self, organisms: List[Organism]) -> None:
-        """Adjust fitness by species size (explicit fitness sharing)."""
+        """
+        Adjust fitness by species size from *raw* scalar fitness.
+        Always recomputes from FitnessVector.scalar to avoid compounding
+        divisions across generations.
+        """
         if not self.config.fitness_sharing:
+            for org in organisms:
+                if org.fitness is not None:
+                    org.adjusted_fitness = org.fitness.scalar(self.config.fitness_weights)
             return
         for org in organisms:
+            raw = org.fitness.scalar(self.config.fitness_weights) if org.fitness is not None else org.adjusted_fitness
             if org.species_id is not None and org.species_id in self.species:
                 size = max(1, len(self.species[org.species_id].members))
-                org.adjusted_fitness = org.adjusted_fitness / size
+                org.adjusted_fitness = raw / size
+            else:
+                org.adjusted_fitness = raw
 
     def cull_stagnant(self) -> None:
         stagnant = [
