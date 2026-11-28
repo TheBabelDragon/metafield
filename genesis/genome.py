@@ -2,7 +2,7 @@
 Genome representation for MetaField Genesis.
 
 NEAT-inspired structural + parametric + trait inheritance with
-stable innovation identifiers.
+stable innovation identifiers and acyclic feed-forward topology.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional, Tuple, Any, Set
 from enum import Enum
-import copy
 import hashlib
 import json
 import random
@@ -41,7 +40,6 @@ class TraitMode(str, Enum):
 
 @dataclass
 class NodeGene:
-    """Structural node gene with stable innovation id."""
     innovation: int
     node_id: int
     node_type: NodeType
@@ -49,37 +47,20 @@ class NodeGene:
     enabled: bool = True
 
     def copy(self) -> "NodeGene":
-        return NodeGene(
-            innovation=self.innovation,
-            node_id=self.node_id,
-            node_type=self.node_type,
-            activation=self.activation,
-            enabled=self.enabled,
-        )
+        return NodeGene(self.innovation, self.node_id, self.node_type, self.activation, self.enabled)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "innovation": self.innovation,
-            "node_id": self.node_id,
-            "node_type": self.node_type.value,
-            "activation": self.activation.value,
-            "enabled": self.enabled,
-        }
+        return {"innovation": self.innovation, "node_id": self.node_id,
+                "node_type": self.node_type.value, "activation": self.activation.value, "enabled": self.enabled}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "NodeGene":
-        return cls(
-            innovation=d["innovation"],
-            node_id=d["node_id"],
-            node_type=NodeType(d["node_type"]),
-            activation=Activation(d.get("activation", "tanh")),
-            enabled=d.get("enabled", True),
-        )
+        return cls(d["innovation"], d["node_id"], NodeType(d["node_type"]),
+                   Activation(d.get("activation", "tanh")), d.get("enabled", True))
 
 
 @dataclass
 class ConnectionGene:
-    """Connection gene with innovation, weight, and enable flag."""
     innovation: int
     in_node: int
     out_node: int
@@ -87,13 +68,7 @@ class ConnectionGene:
     enabled: bool = True
 
     def copy(self) -> "ConnectionGene":
-        return ConnectionGene(
-            innovation=self.innovation,
-            in_node=self.in_node,
-            out_node=self.out_node,
-            weight=self.weight,
-            enabled=self.enabled,
-        )
+        return ConnectionGene(self.innovation, self.in_node, self.out_node, self.weight, self.enabled)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -105,7 +80,6 @@ class ConnectionGene:
 
 @dataclass
 class TraitGene:
-    """Heritable behavioral / specialization trait."""
     name: str
     value: float
     mode: TraitMode = TraitMode.QUANTITATIVE
@@ -113,37 +87,19 @@ class TraitGene:
     enabled: bool = True
 
     def copy(self) -> "TraitGene":
-        return TraitGene(
-            name=self.name,
-            value=self.value,
-            mode=self.mode,
-            allele=self.allele,
-            enabled=self.enabled,
-        )
+        return TraitGene(self.name, self.value, self.mode, self.allele, self.enabled)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "name": self.name,
-            "value": self.value,
-            "mode": self.mode.value,
-            "allele": self.allele,
-            "enabled": self.enabled,
-        }
+        return {"name": self.name, "value": self.value, "mode": self.mode.value,
+                "allele": self.allele, "enabled": self.enabled}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "TraitGene":
-        return cls(
-            name=d["name"],
-            value=d["value"],
-            mode=TraitMode(d.get("mode", "quantitative")),
-            allele=d.get("allele", "A"),
-            enabled=d.get("enabled", True),
-        )
+        return cls(d["name"], d["value"], TraitMode(d.get("mode", "quantitative")),
+                   d.get("allele", "A"), d.get("enabled", True))
 
 
 class InnovationTracker:
-    """Global innovation number allocator (shared across a run)."""
-
     def __init__(self, start: int = 0):
         self._next = start
         self._conn_history: Dict[Tuple[int, int], int] = {}
@@ -166,23 +122,18 @@ class InnovationTracker:
         return self._node_history[parent_conn_innov]
 
     def state_dict(self) -> Dict[str, Any]:
-        return {
-            "next": self._next,
-            "conn_history": {f"{k[0]}_{k[1]}": v for k, v in self._conn_history.items()},
-            "node_history": dict(self._node_history),
-        }
+        return {"next": self._next,
+                "conn_history": {f"{k[0]}_{k[1]}": v for k, v in self._conn_history.items()},
+                "node_history": dict(self._node_history)}
 
     def load_state_dict(self, d: Dict[str, Any]) -> None:
         self._next = d["next"]
-        self._conn_history = {
-            tuple(map(int, k.split("_"))): v for k, v in d["conn_history"].items()
-        }
+        self._conn_history = {tuple(map(int, k.split("_"))): v for k, v in d["conn_history"].items()}
         self._node_history = {int(k): v for k, v in d["node_history"].items()}
 
 
 @dataclass
 class Genome:
-    """Complete genotype: nodes, connections, traits, and metadata."""
     nodes: Dict[int, NodeGene] = field(default_factory=dict)
     connections: Dict[int, ConnectionGene] = field(default_factory=dict)
     traits: Dict[str, TraitGene] = field(default_factory=dict)
@@ -191,44 +142,30 @@ class Genome:
     species_id: Optional[int] = None
 
     @classmethod
-    def create_minimal(
-        cls,
-        input_size: int,
-        output_size: int,
-        innov: InnovationTracker,
-        rng: random.Random,
-        specialization: Optional[str] = None,
-    ) -> "Genome":
+    def create_minimal(cls, input_size: int, output_size: int, innov: InnovationTracker,
+                       rng: random.Random, specialization: Optional[str] = None) -> "Genome":
         g = cls()
         node_id = 0
-        bias = NodeGene(innovation=innov.next(), node_id=node_id, node_type=NodeType.BIAS,
-                        activation=Activation.LINEAR)
+        bias = NodeGene(innov.next(), node_id, NodeType.BIAS, Activation.LINEAR)
         g.nodes[node_id] = bias
         node_id += 1
         input_ids = []
         for _ in range(input_size):
-            n = NodeGene(innovation=innov.next(), node_id=node_id, node_type=NodeType.INPUT,
-                         activation=Activation.LINEAR)
-            g.nodes[node_id] = n
+            g.nodes[node_id] = NodeGene(innov.next(), node_id, NodeType.INPUT, Activation.LINEAR)
             input_ids.append(node_id)
             node_id += 1
         output_ids = []
         for _ in range(output_size):
-            n = NodeGene(innovation=innov.next(), node_id=node_id, node_type=NodeType.OUTPUT,
-                         activation=Activation.TANH)
-            g.nodes[node_id] = n
+            g.nodes[node_id] = NodeGene(innov.next(), node_id, NodeType.OUTPUT, Activation.TANH)
             output_ids.append(node_id)
             node_id += 1
         for src in [bias.node_id] + input_ids:
             for dst in output_ids:
-                innov_id = innov.get_connection_innovation(src, dst)
-                w = rng.gauss(0.0, 0.5)
-                g.connections[innov_id] = ConnectionGene(
-                    innovation=innov_id, in_node=src, out_node=dst, weight=w
-                )
-        g.traits["prediction_bias"] = TraitGene("prediction_bias", 0.5, TraitMode.QUANTITATIVE)
-        g.traits["exploration"] = TraitGene("exploration", 0.3, TraitMode.QUANTITATIVE)
-        g.traits["energy_efficiency"] = TraitGene("energy_efficiency", 0.5, TraitMode.QUANTITATIVE)
+                iid = innov.get_connection_innovation(src, dst)
+                g.connections[iid] = ConnectionGene(iid, src, dst, rng.gauss(0.0, 0.5))
+        g.traits["prediction_bias"] = TraitGene("prediction_bias", 0.5)
+        g.traits["exploration"] = TraitGene("exploration", 0.3)
+        g.traits["energy_efficiency"] = TraitGene("energy_efficiency", 0.5)
         if specialization == "predictor":
             g.traits["prediction_bias"].value = 0.9
             g.traits["prediction_bias"].mode = TraitMode.DOMINANT
@@ -249,14 +186,11 @@ class Genome:
             connections={k: v.copy() for k, v in self.connections.items()},
             traits={k: v.copy() for k, v in self.traits.items()},
             fitness_history=list(self.fitness_history),
-            generation=self.generation,
-            species_id=self.species_id,
+            generation=self.generation, species_id=self.species_id,
         )
 
     def next_node_id(self) -> int:
-        if not self.nodes:
-            return 0
-        return max(self.nodes.keys()) + 1
+        return 0 if not self.nodes else max(self.nodes.keys()) + 1
 
     def enabled_connections(self) -> List[ConnectionGene]:
         return [c for c in self.connections.values() if c.enabled]
@@ -280,14 +214,11 @@ class Genome:
         return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "nodes": {str(k): v.to_dict() for k, v in self.nodes.items()},
-            "connections": {str(k): v.to_dict() for k, v in self.connections.items()},
-            "traits": {k: v.to_dict() for k, v in self.traits.items()},
-            "fitness_history": self.fitness_history,
-            "generation": self.generation,
-            "species_id": self.species_id,
-        }
+        return {"nodes": {str(k): v.to_dict() for k, v in self.nodes.items()},
+                "connections": {str(k): v.to_dict() for k, v in self.connections.items()},
+                "traits": {k: v.to_dict() for k, v in self.traits.items()},
+                "fitness_history": self.fitness_history, "generation": self.generation,
+                "species_id": self.species_id}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "Genome":
@@ -296,8 +227,7 @@ class Genome:
             connections={int(k): ConnectionGene.from_dict(v) for k, v in d["connections"].items()},
             traits={k: TraitGene.from_dict(v) for k, v in d["traits"].items()},
             fitness_history=list(d.get("fitness_history", [])),
-            generation=d.get("generation", 0),
-            species_id=d.get("species_id"),
+            generation=d.get("generation", 0), species_id=d.get("species_id"),
         )
 
     def to_json(self) -> str:
@@ -307,13 +237,75 @@ class Genome:
     def from_json(cls, s: str) -> "Genome":
         return cls.from_dict(json.loads(s))
 
+    def has_cycle(self) -> bool:
+        try:
+            self.topological_order()
+            return False
+        except ValueError:
+            return True
+
+    def topological_order(self) -> List[int]:
+        nodes = list(self.nodes.keys())
+        if not nodes:
+            return []
+        indeg = {n: 0 for n in nodes}
+        adj: Dict[int, List[int]] = {n: [] for n in nodes}
+        for c in self.connections.values():
+            if not c.enabled:
+                continue
+            if c.in_node not in indeg or c.out_node not in indeg:
+                continue
+            adj[c.in_node].append(c.out_node)
+            indeg[c.out_node] += 1
+        type_rank = {NodeType.BIAS: 0, NodeType.INPUT: 1, NodeType.HIDDEN: 2, NodeType.OUTPUT: 3}
+        queue = sorted([n for n, d in indeg.items() if d == 0],
+                      key=lambda n: (type_rank.get(self.nodes[n].node_type, 9), n))
+        order: List[int] = []
+        while queue:
+            n = queue.pop(0)
+            order.append(n)
+            for nxt in adj[n]:
+                indeg[nxt] -= 1
+                if indeg[nxt] == 0:
+                    queue.append(nxt)
+                    queue.sort(key=lambda x: (type_rank.get(self.nodes[x].node_type, 9), x))
+        if len(order) != len(nodes):
+            raise ValueError("Genome contains a cycle among enabled connections")
+        return order
+
+    def validate_and_repair_topology(self, feed_forward: bool = True) -> List[str]:
+        events: List[str] = []
+        for innov_id in list(self.connections.keys()):
+            c = self.connections[innov_id]
+            if c.in_node not in self.nodes or c.out_node not in self.nodes:
+                del self.connections[innov_id]
+                events.append(f"drop_dangling:{innov_id}")
+        if feed_forward:
+            guard = 0
+            while self.has_cycle() and guard < len(self.connections) + 2:
+                guard += 1
+                enabled = sorted([c for c in self.connections.values() if c.enabled],
+                                 key=lambda c: -c.innovation)
+                if not enabled:
+                    break
+                repaired = False
+                for c in enabled:
+                    c.enabled = False
+                    if not self.has_cycle():
+                        events.append(f"disable_cycle:{c.innovation}")
+                        repaired = True
+                        break
+                    c.enabled = True
+                if not repaired:
+                    enabled[0].enabled = False
+                    events.append(f"disable_cycle:{enabled[0].innovation}")
+        return events
+
     def express_network(self, device: str = "cpu") -> "NeuralPhenotype":
         return NeuralPhenotype(self, device=device)
 
 
 class NeuralPhenotype(torch.nn.Module):
-    """Expressed phenotype from genome topology."""
-
     def __init__(self, genome: Genome, device: str = "cpu"):
         super().__init__()
         self.genome = genome
@@ -334,7 +326,10 @@ class NeuralPhenotype(torch.nn.Module):
         self.output_ids = [nid for nid, ng in genome.nodes.items() if ng.node_type == NodeType.OUTPUT]
         self.bias_ids = [nid for nid, ng in genome.nodes.items() if ng.node_type == NodeType.BIAS]
         self.hidden_ids = [nid for nid, ng in genome.nodes.items() if ng.node_type == NodeType.HIDDEN]
-        self.eval_order = self.bias_ids + self.input_ids + self.hidden_ids + self.output_ids
+        try:
+            self.eval_order = genome.topological_order()
+        except ValueError:
+            self.eval_order = self.bias_ids + self.input_ids + self.hidden_ids + self.output_ids
 
     def _act(self, x: torch.Tensor, act: Activation) -> torch.Tensor:
         if act == Activation.LINEAR:
