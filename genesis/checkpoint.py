@@ -45,53 +45,79 @@ class CheckpointMeta:
 
 
 
+class CheckpointRestoreError(ValueError):
+    """Raised when required checkpoint state cannot be restored."""
+
+
 def capture_rng_bundle(population=None) -> Dict[str, Any]:
-    """Capture Python, torch CPU, and optional CUDA RNG states."""
+    """Capture Python, torch CPU, and CUDA (when available) RNG states.
+
+    CUDA state is required when CUDA is available; failure raises RuntimeError.
+    """
     import random as _random
     import torch
+    st = _random.getstate()
     bundle: Dict[str, Any] = {
-        "python_random": list(_random.getstate()[1]) if hasattr(_random, "getstate") else None,
-        "python_random_version": _random.getstate()[0] if hasattr(_random, "getstate") else None,
-        "python_random_gauss": _random.getstate()[2] if hasattr(_random, "getstate") else None,
+        "python_random": list(st[1]),
+        "python_random_version": st[0],
+        "python_random_gauss": st[2],
         "torch_cpu": torch.get_rng_state().tolist(),
+        "torch_cuda": None,
+        "cuda_available_at_capture": bool(torch.cuda.is_available()),
     }
     if torch.cuda.is_available():
-        try:
-            bundle["torch_cuda"] = torch.cuda.get_rng_state().tolist()
-        except Exception:
-            bundle["torch_cuda"] = None
-    else:
-        bundle["torch_cuda"] = None
+        # Fail explicitly if CUDA is present but state cannot be read
+        bundle["torch_cuda"] = torch.cuda.get_rng_state().tolist()
     if population is not None and hasattr(population, "rng"):
-        st = population.rng.getstate()
-        bundle["population_rng"] = [st[0], list(st[1]), st[2]]
+        pst = population.rng.getstate()
+        bundle["population_rng"] = [pst[0], list(pst[1]), pst[2]]
     return bundle
 
 
 def restore_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> None:
-    """Restore RNG states previously captured by capture_rng_bundle."""
+    """Restore RNG states captured by capture_rng_bundle.
+
+    Raises CheckpointRestoreError when a present required field cannot be applied.
+    A missing optional field (e.g. torch_cuda on a CPU-only machine) is skipped.
+    """
     if not bundle:
-        return
+        raise CheckpointRestoreError("rng_bundle is missing or empty")
     import random as _random
     import torch
-    if bundle.get("python_random") is not None:
-        try:
-            version = bundle.get("python_random_version", 3)
-            gauss = bundle.get("python_random_gauss")
-            _random.setstate((version, tuple(bundle["python_random"]), gauss))
-        except Exception:
-            pass
-    if bundle.get("torch_cpu") is not None:
-        try:
-            torch.set_rng_state(torch.tensor(bundle["torch_cpu"], dtype=torch.uint8))
-        except Exception:
-            pass
-    if bundle.get("torch_cuda") is not None and torch.cuda.is_available():
+
+    if bundle.get("python_random") is None:
+        raise CheckpointRestoreError("rng_bundle missing python_random")
+    try:
+        version = bundle.get("python_random_version", 3)
+        gauss = bundle.get("python_random_gauss")
+        _random.setstate((version, tuple(bundle["python_random"]), gauss))
+    except Exception as exc:
+        raise CheckpointRestoreError(f"failed to restore python_random: {exc}") from exc
+
+    if bundle.get("torch_cpu") is None:
+        raise CheckpointRestoreError("rng_bundle missing torch_cpu")
+    try:
+        torch.set_rng_state(torch.tensor(bundle["torch_cpu"], dtype=torch.uint8))
+    except Exception as exc:
+        raise CheckpointRestoreError(f"failed to restore torch_cpu: {exc}") from exc
+
+    if bundle.get("torch_cuda") is not None:
+        if not torch.cuda.is_available():
+            raise CheckpointRestoreError(
+                "checkpoint contains torch_cuda state but CUDA is not available"
+            )
         try:
             torch.cuda.set_rng_state(torch.tensor(bundle["torch_cuda"], dtype=torch.uint8))
-        except Exception:
-            pass
-    if population is not None and bundle.get("population_rng") is not None:
+        except Exception as exc:
+            raise CheckpointRestoreError(f"failed to restore torch_cuda: {exc}") from exc
+    elif bundle.get("cuda_available_at_capture") and torch.cuda.is_available():
+        raise CheckpointRestoreError(
+            "checkpoint was captured with CUDA available but torch_cuda is missing"
+        )
+
+    if population is not None:
+        if bundle.get("population_rng") is None:
+            raise CheckpointRestoreError("rng_bundle missing population_rng")
         try:
             rs = bundle["population_rng"]
             population.rng.setstate((rs[0], tuple(rs[1]), rs[2]))
@@ -101,8 +127,22 @@ def restore_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> Non
                 population.selection.rng = population.rng
             if hasattr(population, "speciation"):
                 population.speciation.rng = population.rng
-        except Exception:
-            pass
+        except Exception as exc:
+            raise CheckpointRestoreError(f"failed to restore population_rng: {exc}") from exc
+
+
+def validate_checkpoint_payload(data: Dict[str, Any], require_rng_bundle: bool = False) -> None:
+    """Validate required checkpoint keys; raise CheckpointRestoreError on failure."""
+    required = ("meta", "config", "innovation", "organisms")
+    missing = [k for k in required if k not in data]
+    if missing:
+        raise CheckpointRestoreError(f"checkpoint missing required keys: {missing}")
+    if not isinstance(data["organisms"], list) or len(data["organisms"]) == 0:
+        raise CheckpointRestoreError("checkpoint organisms list is empty or invalid")
+    if "innovation" not in data or not isinstance(data["innovation"], dict):
+        raise CheckpointRestoreError("checkpoint innovation state is invalid")
+    if require_rng_bundle and not data.get("rng_bundle"):
+        raise CheckpointRestoreError("checkpoint missing required rng_bundle")
 
 
 class CheckpointStore:
@@ -188,6 +228,7 @@ class CheckpointStore:
         data = json.loads(path.read_text())
         if data.get("meta", {}).get("version", 0) > CHECKPOINT_VERSION:
             raise ValueError(f"Unsupported checkpoint version: {data['meta']}")
+        validate_checkpoint_payload(data, require_rng_bundle=False)
         return data
 
     def load_latest(self, experiment_id: str) -> Optional[Dict[str, Any]]:
@@ -229,17 +270,19 @@ class CheckpointStore:
         population.breeding.rng = population.rng
         population.selection.rng = population.rng
         population.speciation.rng = population.rng
+        validate_checkpoint_payload(data, require_rng_bundle=False)
         torch_state = data.get("torch_rng_state")
         if torch_state is not None:
+            if not isinstance(torch_state, list):
+                raise CheckpointRestoreError("torch_rng_state must be a list of bytes")
             try:
-                if isinstance(torch_state, list):
-                    population._torch_rng_state = torch.tensor(torch_state, dtype=torch.uint8)
-                    torch.set_rng_state(population._torch_rng_state)
-            except Exception:
-                pass
+                population._torch_rng_state = torch.tensor(torch_state, dtype=torch.uint8)
+                torch.set_rng_state(population._torch_rng_state)
+            except Exception as exc:
+                raise CheckpointRestoreError(f"failed to restore torch_rng_state: {exc}") from exc
         if "history" in data and hasattr(population, "history"):
             population._checkpoint_history = data.get("history") or []
-        # Full RNG bundle (python + cuda) if present
+        # Full RNG bundle (python + cuda) if present — fail loudly on error
         if data.get("rng_bundle"):
             restore_rng_bundle(data["rng_bundle"], population=population)
         return meta
