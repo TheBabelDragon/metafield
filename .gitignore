@@ -20,7 +20,6 @@ parts/
 sdist/
 var/
 wheels/
-share/python-wheel/
 *.egg-info/
 .installed.cfg
 *.egg
@@ -47,7 +46,6 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
-cover/
 
 # Translations
 *.mo
@@ -57,14 +55,13 @@ cover/
 *.log
 local_settings.py
 db.sqlite3
-db.sqlite3-journal
 
 # Flask stuff:
 instance/
 .webassets-cache
 
 # Scrapy stuff:
-.scrapy
+.scrapy/
 
 # Sphinx documentation
 docs/_build/
@@ -91,6 +88,8 @@ poetry.lock
 
 # pdm
 .pdm.toml
+.pdm-python
+.pdm-build/
 
 # PEP 582
 __pypackages__/
@@ -113,7 +112,7 @@ venv.bak/
 
 # Spyder project settings
 .spyderproject
-.spyproject
+.spyder.pyproject
 
 # Rope project settings
 .ropeproject
@@ -135,15 +134,26 @@ dmypy.json
 # Cython debug symbols
 cython_debug/
 
-# MetaField / Genesis local artifacts
+# PyTorch
 *.pt
 *.pth
-runs/
-outputs/
-logs/
-data/raw/
 
-# Genesis checkpoints
+# IDE
+.vscode/
+.idea/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Cached vendor bodies pulled by the temporary bootstraps
+.meta_field_sim_torch.*.py
+.meta_field_distributed.v*.py
+
+# Genesis checkpoints and local run artifacts
 checkpoints/
-*.pyc
-__pycache__/
