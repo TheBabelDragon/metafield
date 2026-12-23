@@ -34,6 +34,7 @@ jobs:
             tests/test_genesis_migration_mutate.py \
             tests/test_genesis_recovery.py \
             tests/test_genesis_safety.py \
+            tests/test_genesis_strict_safety.py \
             -q --tb=short
       - name: Project schema / contract tests
         env:
