@@ -1,4 +1,4 @@
-# MetaField Genesis \u2014 Massive Evolutionary Ecosystem & Observatory
+# MetaField Genesis — Massive Evolutionary Ecosystem & Observatory
 
 ## Overview
 
@@ -40,12 +40,23 @@ python examples/genesis_scale_benchmark.py --scale development --device auto
 
 ## Measured benchmarks (agent host, CPU)
 
-| Scale       | Device | orgs/s | wall_s | Notes                          |
-|-------------|--------|--------|--------|--------------------------------|
-| smoke 32    | cpu    | 90.2   | 0.35   | episodes=2 horizon=8           |
-| development | cpu    | 296.1  | 3.38   | 1000 orgs, episodes=1 horizon=6|
-| workstation | \u2014      | \u2014      | \u2014      | run on target hardware         |
-| heavy       | \u2014      | \u2014      | \u2014      | opt-in; memory-bound           |
+Fresh measurement 2026-12-23 on:
+
+- platform: Linux-6.12.8-x86_64-with-glibc2.39
+- python: 3.12.3
+- torch: 2.12.0+cu130
+- cuda_available: **false** (CPU only; no GPU on this host)
+- cpu: x86_64
+
+| Scale        | Device | pop | episodes | horizon | wall_s | orgs/s | Status |
+|--------------|--------|-----|----------|---------|--------|--------|--------|
+| smoke        | cpu    | 32  | 2        | 8       | 0.29   | 111    | measured |
+| development  | cpu    | 1000| 2        | 8       | 7.51   | 133    | measured |
+| workstation  | —      | 10k | —        | —       | —      | —      | **target only** — not measured |
+| heavy        | —      | 100k| —        | —       | —      | —      | **target only** — not measured |
+| distributed  | —      | 1M+ | —        | —       | —      | —      | **target only** — needs BabelStack |
+
+These are **measured** results only. Unmeasured scales are targets, never claimed capabilities.
 
 ## Commands
 
@@ -54,7 +65,7 @@ python examples/genesis_breeding_demo.py --pop 100 --gens 10 --seed 42
 python examples/genesis_ecosystem_demo.py --islands 2 --pop 50 --gens 5
 python examples/genesis_scale_benchmark.py --all-safe --device auto
 python examples/genesis_observatory_server.py --pop 40 --port 8765
-python -m pytest tests/test_genesis.py tests/test_genesis_massive.py -q
+python -m pytest tests/test_genesis_correctness.py tests/test_genesis.py tests/test_genesis_harness.py tests/test_genesis_massive.py -q
 ```
 
 ## Design constraints
