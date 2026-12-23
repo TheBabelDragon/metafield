@@ -117,6 +117,7 @@ class CheckpointStore:
     def restore_population(
         self, data: Dict[str, Any]
     ) -> tuple[List[Organism], InnovationTracker, GenesisConfig, CheckpointMeta, Any]:
+        """Stage restored objects without mutating a live Population."""
         validate_checkpoint_payload(data, require_rng_bundle=False)
         config = GenesisConfig.from_dict(data["config"])
         innov = InnovationTracker()
@@ -127,56 +128,120 @@ class CheckpointStore:
         return organisms, innov, config, meta, rng_state
 
     def restore_into_population(self, data: Dict[str, Any], population) -> CheckpointMeta:
-        """Restore into live Population after full payload validation."""
+        """Atomically restore into a live Population.
+
+        Stages reconstructed state offline. Snapshots the live population before
+        mutation. On any failure the original population is restored exactly.
+        """
         import torch
+
         validate_checkpoint_payload(data, require_rng_bundle=False)
         if data.get("rng_bundle"):
             _validate_rng_bundle(data["rng_bundle"], population=population)
 
-        organisms, innov, config, meta, rng_state = self.restore_population(data)
+        try:
+            organisms, innov, config, meta, rng_state = self.restore_population(data)
+        except CheckpointRestoreError:
+            raise
+        except Exception as exc:
+            raise CheckpointRestoreError(f"failed to stage restored population: {exc}") from exc
 
-        population.config = config
-        population.innov = innov
-        population.breeding.innov = innov
-        population.breeding.config = config
-        if hasattr(population, "selection"):
-            population.selection.config = config
-        if hasattr(population, "speciation"):
-            population.speciation.config = config
-        if hasattr(population, "evaluator"):
-            population.evaluator.config = config
-        population.organisms = organisms
-        population._id_set = {o.id for o in organisms}
-        population.generation = meta.generation
-        population._vec_eval = None
+        snap = {
+            "config": population.config,
+            "innov": population.innov,
+            "organisms": list(population.organisms),
+            "id_set": set(population._id_set),
+            "generation": population.generation,
+            "rng": population.rng.getstate(),
+            "vec_eval": getattr(population, "_vec_eval", None),
+            "history": getattr(population, "_checkpoint_history", None),
+            "breeding_innov": population.breeding.innov,
+            "breeding_config": getattr(population.breeding, "config", None),
+            "selection_config": getattr(population.selection, "config", None) if hasattr(population, "selection") else None,
+            "speciation_config": getattr(population.speciation, "config", None) if hasattr(population, "speciation") else None,
+            "evaluator_config": getattr(population.evaluator, "config", None) if hasattr(population, "evaluator") else None,
+        }
+        prev_torch = torch.get_rng_state()
+        prev_torch_attr = getattr(population, "_torch_rng_state", None)
 
-        if rng_state is not None:
-            if isinstance(rng_state, list):
-                version = rng_state[0]
-                internal = tuple(rng_state[1]) if isinstance(rng_state[1], list) else rng_state[1]
-                gauss = rng_state[2] if len(rng_state) > 2 else None
-                population.rng.setstate((version, internal, gauss))
-            else:
-                population.rng.setstate(rng_state)
-        population.breeding.rng = population.rng
-        population.selection.rng = population.rng
-        population.speciation.rng = population.rng
-
-        torch_state = data.get("torch_rng_state")
-        if torch_state is not None:
-            if not isinstance(torch_state, list):
-                raise CheckpointRestoreError("torch_rng_state must be a list of bytes")
+        def _rollback():
+            population.config = snap["config"]
+            population.innov = snap["innov"]
+            population.organisms = snap["organisms"]
+            population._id_set = snap["id_set"]
+            population.generation = snap["generation"]
+            population.rng.setstate(snap["rng"])
+            population.breeding.rng = population.rng
+            population.selection.rng = population.rng
+            population.speciation.rng = population.rng
+            population.breeding.innov = snap["breeding_innov"]
+            if snap["breeding_config"] is not None:
+                population.breeding.config = snap["breeding_config"]
+            if snap["selection_config"] is not None:
+                population.selection.config = snap["selection_config"]
+            if snap["speciation_config"] is not None:
+                population.speciation.config = snap["speciation_config"]
+            if snap["evaluator_config"] is not None and hasattr(population, "evaluator"):
+                population.evaluator.config = snap["evaluator_config"]
+            population._vec_eval = snap["vec_eval"]
+            if snap["history"] is not None:
+                population._checkpoint_history = snap["history"]
+            if prev_torch_attr is not None:
+                population._torch_rng_state = prev_torch_attr
             try:
+                torch.set_rng_state(prev_torch)
+            except Exception:
+                pass
+
+        try:
+            population.config = config
+            population.innov = innov
+            population.breeding.innov = innov
+            population.breeding.config = config
+            if hasattr(population, "selection"):
+                population.selection.config = config
+            if hasattr(population, "speciation"):
+                population.speciation.config = config
+            if hasattr(population, "evaluator"):
+                population.evaluator.config = config
+            population.organisms = organisms
+            population._id_set = {o.id for o in organisms}
+            population.generation = meta.generation
+            population._vec_eval = None
+
+            if rng_state is not None:
+                if isinstance(rng_state, list):
+                    version = rng_state[0]
+                    internal = tuple(rng_state[1]) if isinstance(rng_state[1], list) else rng_state[1]
+                    gauss = rng_state[2] if len(rng_state) > 2 else None
+                    population.rng.setstate((version, internal, gauss))
+                else:
+                    population.rng.setstate(rng_state)
+            population.breeding.rng = population.rng
+            population.selection.rng = population.rng
+            population.speciation.rng = population.rng
+
+            torch_state = data.get("torch_rng_state")
+            if torch_state is not None:
+                if not isinstance(torch_state, list):
+                    raise CheckpointRestoreError("torch_rng_state must be a list of bytes")
                 population._torch_rng_state = torch.tensor(torch_state, dtype=torch.uint8)
                 torch.set_rng_state(population._torch_rng_state)
-            except Exception as exc:
-                raise CheckpointRestoreError(f"failed to restore torch_rng_state: {exc}") from exc
 
-        if "history" in data and hasattr(population, "history"):
-            population._checkpoint_history = data.get("history") or []
+            if "history" in data:
+                population._checkpoint_history = data.get("history") or []
 
-        if data.get("rng_bundle"):
-            restore_rng_bundle(data["rng_bundle"], population=population)
+            if data.get("rng_bundle"):
+                restore_rng_bundle(data["rng_bundle"], population=population)
+        except CheckpointRestoreError:
+            _rollback()
+            raise
+        except Exception as exc:
+            _rollback()
+            raise CheckpointRestoreError(
+                f"failed to apply restored population (rolled back): {exc}"
+            ) from exc
+
         return meta
 
     def list_checkpoints(self, experiment_id: str) -> List[Path]:
