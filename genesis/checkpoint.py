@@ -117,7 +117,6 @@ class CheckpointStore:
     def restore_population(
         self, data: Dict[str, Any]
     ) -> tuple[List[Organism], InnovationTracker, GenesisConfig, CheckpointMeta, Any]:
-        """Stage restored objects without mutating a live Population."""
         validate_checkpoint_payload(data, require_rng_bundle=False)
         config = GenesisConfig.from_dict(data["config"])
         innov = InnovationTracker()
@@ -131,8 +130,9 @@ class CheckpointStore:
         """Atomically restore into a live Population.
 
         Stages reconstructed state offline. Snapshots the live population before
-        mutation. On any failure the original population is restored exactly.
-        If rollback itself fails, both errors are reported.
+        mutation including attribute presence flags. On any failure the original
+        population is restored exactly. Rollback attempts every step even if an
+        earlier step fails; both apply and rollback errors are reported.
         """
         import torch
         import random as _random
@@ -157,6 +157,8 @@ class CheckpointStore:
             "rng": population.rng.getstate(),
             "python_global_rng": _random.getstate(),
             "vec_eval": getattr(population, "_vec_eval", None),
+            "has_vec_eval": hasattr(population, "_vec_eval"),
+            "has_checkpoint_history": hasattr(population, "_checkpoint_history"),
             "history": getattr(population, "_checkpoint_history", None),
             "gen_history": list(getattr(population, "history", []) or []),
             "breeding_innov": population.breeding.innov,
@@ -164,64 +166,70 @@ class CheckpointStore:
             "selection_config": getattr(population.selection, "config", None) if hasattr(population, "selection") else None,
             "speciation_config": getattr(population.speciation, "config", None) if hasattr(population, "speciation") else None,
             "evaluator_config": getattr(population.evaluator, "config", None) if hasattr(population, "evaluator") else None,
+            "has_torch_rng_attr": hasattr(population, "_torch_rng_state"),
             "torch_rng_attr": getattr(population, "_torch_rng_state", None),
+            "has_breeding_rng": hasattr(population.breeding, "rng"),
             "breeding_rng_ref": getattr(population.breeding, "rng", None),
+            "has_selection_rng": hasattr(population, "selection") and hasattr(population.selection, "rng"),
             "selection_rng_ref": getattr(population.selection, "rng", None) if hasattr(population, "selection") else None,
+            "has_speciation_rng": hasattr(population, "speciation") and hasattr(population.speciation, "rng"),
             "speciation_rng_ref": getattr(population.speciation, "rng", None) if hasattr(population, "speciation") else None,
         }
         prev_torch = torch.get_rng_state()
-        prev_torch_attr = getattr(population, "_torch_rng_state", None)
 
         rollback_errors: list = []
 
         def _rollback():
-            population.config = snap["config"]
-            population.innov = snap["innov"]
-            population.organisms = snap["organisms"]
-            population._id_set = snap["id_set"]
-            population.generation = snap["generation"]
-            population.rng.setstate(snap["rng"])
-            if snap.get("breeding_rng_ref") is not None:
-                population.breeding.rng = snap["breeding_rng_ref"]
-            else:
-                population.breeding.rng = population.rng
-            if snap.get("selection_rng_ref") is not None:
-                population.selection.rng = snap["selection_rng_ref"]
-            elif hasattr(population, "selection"):
-                population.selection.rng = population.rng
-            if snap.get("speciation_rng_ref") is not None:
-                population.speciation.rng = snap["speciation_rng_ref"]
-            elif hasattr(population, "speciation"):
-                population.speciation.rng = population.rng
-            population.breeding.innov = snap["breeding_innov"]
+            def _rb(label, fn):
+                try:
+                    fn()
+                except Exception as e:
+                    rollback_errors.append(f"{label}: {e}")
+
+            _rb("config", lambda: setattr(population, "config", snap["config"]))
+            _rb("innov", lambda: setattr(population, "innov", snap["innov"]))
+            _rb("organisms", lambda: setattr(population, "organisms", snap["organisms"]))
+            _rb("id_set", lambda: setattr(population, "_id_set", snap["id_set"]))
+            _rb("generation", lambda: setattr(population, "generation", snap["generation"]))
+            _rb("pop_rng_state", lambda: population.rng.setstate(snap["rng"]))
+            if snap.get("has_breeding_rng"):
+                _rb("breeding.rng", lambda: setattr(population.breeding, "rng", snap["breeding_rng_ref"]))
+            if snap.get("has_selection_rng") and hasattr(population, "selection"):
+                _rb("selection.rng", lambda: setattr(population.selection, "rng", snap["selection_rng_ref"]))
+            if snap.get("has_speciation_rng") and hasattr(population, "speciation"):
+                _rb("speciation.rng", lambda: setattr(population.speciation, "rng", snap["speciation_rng_ref"]))
+            _rb("breeding.innov", lambda: setattr(population.breeding, "innov", snap["breeding_innov"]))
             if snap["breeding_config"] is not None:
-                population.breeding.config = snap["breeding_config"]
+                _rb("breeding.config", lambda: setattr(population.breeding, "config", snap["breeding_config"]))
             if snap["selection_config"] is not None:
-                population.selection.config = snap["selection_config"]
+                _rb("selection.config", lambda: setattr(population.selection, "config", snap["selection_config"]))
             if snap["speciation_config"] is not None:
-                population.speciation.config = snap["speciation_config"]
+                _rb("speciation.config", lambda: setattr(population.speciation, "config", snap["speciation_config"]))
             if snap["evaluator_config"] is not None and hasattr(population, "evaluator"):
-                population.evaluator.config = snap["evaluator_config"]
-            population._vec_eval = snap["vec_eval"]
-            if snap["history"] is not None:
+                _rb("evaluator.config", lambda: setattr(population.evaluator, "config", snap["evaluator_config"]))
+            if snap.get("has_vec_eval"):
+                population._vec_eval = snap["vec_eval"]
+            elif hasattr(population, "_vec_eval"):
+                try:
+                    delattr(population, "_vec_eval")
+                except Exception as e:
+                    rollback_errors.append(f"_vec_eval delattr: {e}")
+            if snap.get("has_checkpoint_history"):
                 population._checkpoint_history = snap["history"]
             elif hasattr(population, "_checkpoint_history"):
                 try:
                     delattr(population, "_checkpoint_history")
-                except Exception:
-                    population._checkpoint_history = None
+                except Exception as e:
+                    rollback_errors.append(f"_checkpoint_history delattr: {e}")
             if "gen_history" in snap:
                 population.history = list(snap["gen_history"])
-            if "torch_rng_attr" in snap:
-                if snap["torch_rng_attr"] is None and hasattr(population, "_torch_rng_state"):
-                    try:
-                        delattr(population, "_torch_rng_state")
-                    except Exception:
-                        population._torch_rng_state = None
-                else:
-                    population._torch_rng_state = snap["torch_rng_attr"]
-            elif prev_torch_attr is not None:
-                population._torch_rng_state = prev_torch_attr
+            if snap.get("has_torch_rng_attr"):
+                population._torch_rng_state = snap["torch_rng_attr"]
+            elif hasattr(population, "_torch_rng_state"):
+                try:
+                    delattr(population, "_torch_rng_state")
+                except Exception as e:
+                    rollback_errors.append(f"_torch_rng_state delattr: {e}")
             try:
                 _random.setstate(snap["python_global_rng"])
             except Exception as py_exc:
