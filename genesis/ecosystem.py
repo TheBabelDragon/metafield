@@ -158,7 +158,11 @@ class IslandPopulation:
             self.extinct = True
 
     def receive_migrants(self, migrants: List[Organism]) -> None:
+        """Accept migrants up to restoring capacity toward original population size."""
+        capacity = self.config.population_size
         for m in migrants:
+            if len(self.pop.organisms) >= capacity:
+                break
             clone = m.clone(new_id=True)
             clone.ancestry.inheritance_notes["migrant"] = "true"
             clone.ancestry.inheritance_notes["origin"] = m.id
@@ -166,12 +170,21 @@ class IslandPopulation:
                 self.pop._register(clone)
 
     def export_migrants(self, count: int) -> List[Organism]:
+        """Select and remove migrants from this island (population conserved on export)."""
         if count <= 0 or len(self.pop.organisms) < 2:
             return []
         ranked = sorted(self.pop.organisms, key=lambda o: o.adjusted_fitness, reverse=True)
-        pool = ranked[: max(1, len(ranked) // 2)]
-        k = min(count, len(pool))
+        # Prefer mid-tier; keep elites at home
+        elite_n = max(1, len(ranked) // 10)
+        pool = ranked[elite_n:] if len(ranked) > elite_n + 1 else ranked[1:]
+        k = min(count, len(pool), max(0, len(self.pop.organisms) - 2))
+        if k <= 0:
+            return []
         chosen = self.pop.rng.sample(pool, k)
+        chosen_ids = {c.id for c in chosen}
+        # Remove from source population
+        self.pop.organisms = [o for o in self.pop.organisms if o.id not in chosen_ids]
+        self.pop._id_set = {o.id for o in self.pop.organisms}
         return [c.clone(new_id=False) for c in chosen]
 
     def snapshot(self) -> Dict[str, Any]:
@@ -246,9 +259,15 @@ class Ecosystem:
                 "migrations": [m.to_dict() for m in self.migration_log[-5:]]}
 
     def _migrate(self) -> None:
+        """Exchange migrants between islands while conserving global population count.
+
+        Stage 1: collect exports from all alive islands (removes from sources).
+        Stage 2: deliver to targets (adds / replaces only to restore capacity).
+        """
         alive = [i for i in self.islands.values() if not i.extinct and len(i.pop.organisms) > 4]
         if len(alive) < 2:
             return
+        pending: list[tuple] = []
         for src in alive:
             n_mig = max(1, int(len(src.pop.organisms) * self.eco_config.migration_rate))
             targets = [i for i in alive if i.name != src.name]
@@ -258,6 +277,8 @@ class Ecosystem:
             migrants = src.export_migrants(n_mig)
             if not migrants:
                 continue
+            pending.append((src, tgt, migrants))
+        for src, tgt, migrants in pending:
             tgt.receive_migrants(migrants)
             self.migration_log.append(MigrationEvent(
                 generation=self.generation, source_pop=src.name, target_pop=tgt.name,
@@ -272,11 +293,27 @@ class Ecosystem:
             if island.extinct:
                 continue
             exp_id = f"{self.eco_config.experiment_id}/{name}"
+            import torch
+            rng_state = None
+            try:
+                st = island.pop.rng.getstate()
+                rng_state = [st[0], list(st[1]), st[2]]
+            except Exception:
+                pass
+            torch_state = None
+            try:
+                torch_state = torch.get_rng_state().tolist()
+            except Exception:
+                pass
             path = self.checkpoint_store.save(
                 experiment_id=exp_id, generation=island.pop.generation,
                 organisms=island.pop.organisms, innov=island.pop.innov,
                 config=island.config, history=[r.to_dict() for r in island.pop.history[-50:]],
-                notes=notes, retention=self.eco_config.retention)
+                notes=notes, retention=self.eco_config.retention,
+                rng_state=rng_state, torch_rng_state=torch_state,
+                ecosystem_state={"generation": self.generation, "island": name},
+                migration_history=[m.to_dict() for m in self.migration_log[-50:]],
+            )
             paths.append(str(path))
         return paths
 
@@ -285,17 +322,20 @@ class Ecosystem:
         data = self.checkpoint_store.load_latest(exp)
         if data is None:
             return False
-        organisms, innov, config, meta = self.checkpoint_store.restore_population(data)
         if name not in self.islands:
-            self.add_island(name, pop_size=len(organisms))
+            self.add_island(name, pop_size=len(data.get("organisms", [])))
         island = self.islands[name]
-        island.pop.organisms = organisms
-        island.pop._id_set = {o.id for o in organisms}
-        island.pop.innov = innov
-        island.pop.breeding.innov = innov
-        island.pop.config = config
-        island.pop.generation = meta.generation
-        island.extinct = len(organisms) < 2
+        self.checkpoint_store.restore_into_population(data, island.pop)
+        island.extinct = len(island.pop.organisms) < 2
+        if data.get("migration_history"):
+            # restore log entries if empty
+            if not self.migration_log:
+                for md in data["migration_history"]:
+                    self.migration_log.append(MigrationEvent(
+                        generation=md["generation"], source_pop=md["source_pop"],
+                        target_pop=md["target_pop"], migrant_ids=md["migrant_ids"],
+                        count=md["count"],
+                    ))
         return True
 
     def branch(self, label: str) -> "Ecosystem":
