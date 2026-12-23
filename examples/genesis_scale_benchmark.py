@@ -2,17 +2,21 @@
 """
 Benchmark Genesis vectorized evaluation at increasing population sizes.
 
-Reports measured throughput and memory. Does not claim unsupported scales.
+Reports measured throughput and memory with full hardware/software provenance.
+Does not claim unsupported scales. Unmeasured scales remain targets only.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import platform
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import torch
 
 from genesis import GenesisConfig, Population, VectorizedFitnessEvaluator
 
@@ -21,9 +25,29 @@ SCALES = {
     "smoke": 32,
     "development": 1_000,
     "workstation": 10_000,
-    # heavy / distributed require substantial hardware — opt-in only
+    # heavy / distributed require substantial hardware — opt-in only; TARGETS not capabilities
     "heavy": 100_000,
 }
+
+# Scales that have never been measured on this harness must not be reported as supported.
+UNMEASURED_TARGETS = ("workstation", "heavy", "distributed")
+
+
+def hardware_report() -> dict:
+    info = {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "cuda_available": bool(torch.cuda.is_available()),
+        "cuda_version": getattr(torch.version, "cuda", None),
+        "gpu_count": 0,
+        "gpu_names": [],
+        "cpu": platform.processor() or platform.machine(),
+    }
+    if torch.cuda.is_available():
+        info["gpu_count"] = torch.cuda.device_count()
+        info["gpu_names"] = [torch.cuda.get_device_name(i) for i in range(info["gpu_count"])]
+    return info
 
 
 def run_scale(size: int, device: str, episodes: int, horizon: int) -> dict:
@@ -51,6 +75,11 @@ def run_scale(size: int, device: str, episodes: int, horizon: int) -> dict:
     print("Running vectorized evaluation benchmark…")
     bench = vec.benchmark(pop.organisms, generation=0)
     result = bench.to_dict()
+    result["episodes"] = episodes
+    result["horizon"] = horizon
+    result["requested_device"] = device
+    result["resolved_device"] = str(vec.device)
+    result["hardware"] = hardware_report()
     print(json.dumps(result, indent=2))
     return result
 
@@ -66,12 +95,20 @@ def main():
     parser.add_argument("--all-safe", action="store_true", help="Run smoke + development")
     args = parser.parse_args()
 
+    print("=== Hardware / software provenance ===")
+    print(json.dumps(hardware_report(), indent=2))
+
     results = []
     if args.all_safe:
         for name in ("smoke", "development"):
             results.append(run_scale(SCALES[name], args.device, args.episodes, args.horizon))
     else:
         size = args.size if args.scale == "custom" else SCALES[args.scale]
+        if args.scale in UNMEASURED_TARGETS or size >= 10_000:
+            print(
+                f"NOTE: scale={args.scale!r} size={size} is a TARGET unless this run completes. "
+                "Do not claim support without a measured result on the target hardware."
+            )
         if size >= 100_000:
             print("WARNING: heavy scale may exhaust memory. Proceeding as requested.")
         results.append(run_scale(size, args.device, args.episodes, args.horizon))
