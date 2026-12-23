@@ -1,1 +1,1 @@
-LOADING_FROM_LOCAL
+@/home/workdir/artifacts/genesis__ecosystem.py
