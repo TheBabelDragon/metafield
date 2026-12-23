@@ -70,13 +70,21 @@ class Population:
         """
         if org.id in self._id_set:
             raise ValueError(f"Duplicate organism id: {org.id}")
-        # Stage then commit so a post-check failure cannot leave a ghost id.
-        new_ids = set(self._id_set)
+        # Stage offline, then commit with rollback so a mid-assign failure
+        # cannot leave a ghost id or an unindexed organism.
+        prev_ids = self._id_set
+        prev_orgs = self.organisms
+        new_ids = set(prev_ids)
         new_ids.add(org.id)
-        new_orgs = list(self.organisms)
+        new_orgs = list(prev_orgs)
         new_orgs.append(org)
-        self._id_set = new_ids
-        self.organisms = new_orgs
+        try:
+            self.organisms = new_orgs
+            self._id_set = new_ids
+        except Exception:
+            self.organisms = prev_orgs
+            self._id_set = prev_ids
+            raise
 
     def initialize(self, specializations: Optional[List[str]] = None) -> None:
         self.organisms.clear()
