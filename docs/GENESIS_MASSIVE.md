@@ -22,6 +22,16 @@ genesis/
   population.py      # Existing Population (optional vectorized eval)
 ```
 
+## Evaluation policy (verified)
+
+- **Vectorized evaluation** runs when `GenesisConfig.use_vectorized_eval=True`
+  and the population has more than 4 organisms.
+- **Failures propagate.** There is no automatic sequential fallback after a
+  failed vectorized run. Sequential evaluation is used only when
+  `use_vectorized_eval` is explicitly `False` (or the population is tiny).
+- Regression tests deliberately break the vectorized path and assert the
+  exception reaches the caller (`tests/test_genesis_correctness.py`).
+
 ## Scale targets
 
 | Scale        | Organisms   | Notes                                      |
@@ -76,3 +86,4 @@ python -m pytest tests/test_genesis_correctness.py tests/test_genesis.py tests/t
 - No placeholder data in the live observatory.
 - Simulation, observation, persistence, rendering independently testable.
 - Modular for eventual distributed execution across BabelStack.
+- No broad exception suppression on the vectorized evaluation path.
