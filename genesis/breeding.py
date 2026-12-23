@@ -274,10 +274,14 @@ class BreedingEngine:
             inheritance_notes=notes,
             gene_provenance=provenance,
         )
+        from .organism import make_organism_id
         return Organism(
-            genome=child_genome, generation=generation,
+            genome=child_genome,
+            organism_id=make_organism_id(self.rng),
+            generation=generation,
             parent_ids=(parent1.id, parent2.id),
-            seed=self.rng.randint(0, 2**31 - 1), ancestry=ancestry,
+            seed=self.rng.randint(0, 2**31 - 1),
+            ancestry=ancestry,
         )
 
     def inbreeding_coefficient(self, o1: Organism, o2: Organism, pedigree=None) -> float:
