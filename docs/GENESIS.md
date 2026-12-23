@@ -38,3 +38,21 @@ genesis/
 - Fitness evaluation is reproducible and isolated from live FieldTick
 - 10-generation demonstration completes
 - Tests pass
+
+## Genesis v0.2 — Massive Ecosystem & Observatory
+
+See [GENESIS_MASSIVE.md](GENESIS_MASSIVE.md) for:
+
+- Vectorized / batched fitness evaluation (CPU & CUDA)
+- Multi-population ecosystems with migration and environmental regimes
+- Checkpointing and resumable experiments
+- Versioned observation API
+- Interactive Genesis Observatory
+- Scale benchmarks and hardware guidance
+
+```bash
+python examples/genesis_ecosystem_demo.py --pop 50 --gens 5
+python examples/genesis_scale_benchmark.py --scale smoke
+python examples/genesis_observatory_server.py --pop 40 --port 8765
+python -m pytest tests/test_genesis.py tests/test_genesis_massive.py -q
+```
