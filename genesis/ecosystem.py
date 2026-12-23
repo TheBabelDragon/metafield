@@ -258,7 +258,6 @@ class Ecosystem:
             try:
                 src.pop._register(m)
             except Exception as exc:
-                # Prevent loss: force-insert atomically, then surface via notes.
                 if m.id not in src.pop._id_set:
                     src.pop.organisms = list(src.pop.organisms) + [m]
                     src.pop._id_set = set(src.pop._id_set) | {m.id}
@@ -279,8 +278,10 @@ class Ecosystem:
         is per-organism. A transfer is committed only after destination
         ``_register`` returns successfully. If registration mutates then raises,
         the destination is rolled back for that migrant before recovery to the
-        source. Unprocessed staged groups are returned to their sources on hard
-        failure. Migration log records only successfully committed transfers.
+        source. Duplicate-return keeps the migrant in-flight until source
+        recovery succeeds so exceptions cannot strand staged organisms.
+        Unprocessed staged groups are returned to their sources on hard failure.
+        Migration log records only successfully committed transfers.
         Source recovery never silently swallows failures.
         """
         names = [n for n, i in self.islands.items() if not i.extinct and i.pop.organisms]
@@ -312,21 +313,24 @@ class Ecosystem:
                     m = in_flight[0]
                     if m.id in tgt.pop._id_set:
                         # Duplicate at destination: do not commit; return to source.
+                        # Keep migrant in in_flight until source recovery succeeds so an
+                        # exception during return cannot strand the staged organism.
+                        try:
+                            if m.id not in src.pop._id_set:
+                                src.pop._register(m)
+                        except Exception as exc:
+                            hard_error = exc
+                            break
                         in_flight.pop(0)
-                        if m.id not in src.pop._id_set:
-                            src.pop._register(m)
                         continue
                     try:
                         tgt.pop._register(m)
                     except Exception as exc:
-                        # Registration failed: ensure dest did not keep a partial
-                        # or full insert of this migrant, then recover via source.
                         if m.id in tgt.pop._id_set or any(o.id == m.id for o in tgt.pop.organisms):
                             tgt.pop.organisms = [o for o in tgt.pop.organisms if o.id != m.id]
                             tgt.pop._id_set.discard(m.id)
                         hard_error = exc
                         break
-                    # Committed on destination only after successful register return.
                     in_flight.pop(0)
                     accepted_ids.append(m.id)
                 if accepted_ids:
