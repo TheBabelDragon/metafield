@@ -29,6 +29,7 @@ jobs:
             tests/test_genesis_harness.py \
             tests/test_genesis_correctness.py \
             tests/test_genesis_massive.py \
+            tests/test_genesis_failure_injection.py \
             -q --tb=short
       - name: Project schema / contract tests
         env:
