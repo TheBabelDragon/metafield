@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -45,10 +45,7 @@ class CheckpointMeta:
 
 
 class CheckpointStore:
-    """
-    Persist populations, innovation trackers, and experiment metadata.
-    Uses compact JSON + optional genome-only retention policies.
-    """
+    """Persist populations, innovation trackers, RNG state, and experiment metadata."""
 
     def __init__(self, root: str | Path):
         self.root = Path(root)
@@ -67,13 +64,8 @@ class CheckpointStore:
         history: Optional[List[Dict[str, Any]]] = None,
         notes: str = "",
         retention: str = "full",
+        rng_state: Optional[Any] = None,
     ) -> Path:
-        """
-        retention:
-          - full: genomes + ancestry + fitness
-          - genome: genomes + ids + fitness scalars
-          - elite: top 10% only + summary stats
-        """
         meta = CheckpointMeta(
             experiment_id=experiment_id,
             generation=generation,
@@ -95,6 +87,8 @@ class CheckpointStore:
             "innovation": innov.state_dict(),
             "history": history or [],
             "retention": retention,
+            "rng_state": rng_state,
+            "generation": generation,
         }
         if retention == "genome":
             payload["organisms"] = [
@@ -116,7 +110,6 @@ class CheckpointStore:
         path = self.path_for(experiment_id, generation)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, separators=(",", ":")))
-        # Latest pointer
         latest = self.root / experiment_id / "latest.json"
         latest.write_text(json.dumps({"generation": generation, "path": str(path)}))
         return path
@@ -137,13 +130,36 @@ class CheckpointStore:
 
     def restore_population(
         self, data: Dict[str, Any]
-    ) -> tuple[List[Organism], InnovationTracker, GenesisConfig, CheckpointMeta]:
+    ) -> tuple[List[Organism], InnovationTracker, GenesisConfig, CheckpointMeta, Any]:
         config = GenesisConfig.from_dict(data["config"])
         innov = InnovationTracker()
         innov.load_state_dict(data["innovation"])
         organisms = [Organism.from_dict(d) for d in data["organisms"]]
         meta = CheckpointMeta.from_dict(data["meta"])
-        return organisms, innov, config, meta
+        rng_state = data.get("rng_state")
+        return organisms, innov, config, meta, rng_state
+
+    def restore_into_population(self, data: Dict[str, Any], population) -> CheckpointMeta:
+        """Restore organisms, innov, config, generation, and RNG into a live Population."""
+        organisms, innov, config, meta, rng_state = self.restore_population(data)
+        population.config = config
+        population.innov = innov
+        population.breeding.innov = innov
+        population.organisms = organisms
+        population._id_set = {o.id for o in organisms}
+        population.generation = meta.generation
+        if rng_state is not None:
+            if isinstance(rng_state, list):
+                version = rng_state[0]
+                internal = tuple(rng_state[1]) if isinstance(rng_state[1], list) else rng_state[1]
+                gauss = rng_state[2] if len(rng_state) > 2 else None
+                population.rng.setstate((version, internal, gauss))
+            else:
+                population.rng.setstate(rng_state)
+        population.breeding.rng = population.rng
+        population.selection.rng = population.rng
+        population.speciation.rng = population.rng
+        return meta
 
     def list_checkpoints(self, experiment_id: str) -> List[Path]:
         d = self.root / experiment_id
