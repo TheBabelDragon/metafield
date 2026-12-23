@@ -85,7 +85,13 @@ class Population:
                 self.config.input_size, self.config.output_size,
                 self.innov, self.rng, specialization=spec)
             self.breeding.mutate(g)
-            org = Organism(genome=g, generation=0, seed=self.rng.randint(0, 2**31 - 1))
+            from .organism import make_organism_id
+            org = Organism(
+                genome=g,
+                organism_id=make_organism_id(self.rng),
+                generation=0,
+                seed=self.rng.randint(0, 2**31 - 1),
+            )
             self._register(org)
         self.generation = 0
         self._evaluate_all()
@@ -116,7 +122,7 @@ class Population:
         new_orgs: List[Organism] = []
         mutation_count = hybrid_count = cross_spec_count = 0
         for e in elites:
-            child = e.clone(new_id=True)
+            child = e.clone(new_id=True, rng=self.rng)
             child.generation = self.generation + 1
             child.parent_ids = (e.id,)
             child.ancestry.parent_ids = (e.id,)
