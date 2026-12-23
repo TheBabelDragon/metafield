@@ -173,12 +173,17 @@ class IslandPopulation:
         return migrants
 
     def receive_migrants(self, migrants: List[Organism]) -> List[Organism]:
+        """Register migrants; return those that cannot be accepted (duplicate ID)."""
         rejected = []
         for m in migrants:
             if m.id in self.pop._id_set:
                 rejected.append(m)
                 continue
-            self.pop._register(m)
+            try:
+                self.pop._register(m)
+            except Exception:
+                rejected.append(m)
+                raise
         return rejected
 
     def snapshot(self) -> Dict[str, Any]:
@@ -240,6 +245,14 @@ class Ecosystem:
         return island
 
     def _migrate(self) -> None:
+        """Migrate organisms between islands with staged, recoverable transfers.
+
+        Export removes organisms from the source into a staging list. Delivery
+        is per-organism. Rejected or undeliverable migrants return to source.
+        Any hard failure returns all remaining in-flight organisms (including
+        unprocessed staged groups) to their sources before re-raising.
+        Migration log records only successfully committed transfers.
+        """
         names = [n for n, i in self.islands.items() if not i.extinct and i.pop.organisms]
         if len(names) < 2:
             return
@@ -255,21 +268,60 @@ class Ecosystem:
             migrants = src.export_migrants(n_mig)
             if migrants:
                 staged.append((src_name, tgt_name, migrants))
-        for src_name, tgt_name, migrants in staged:
-            tgt = self.islands[tgt_name]
-            rejected = tgt.receive_migrants(migrants)
-            if rejected:
+
+        pending = list(staged)
+        try:
+            while pending:
+                src_name, tgt_name, migrants = pending.pop(0)
                 src = self.islands[src_name]
-                src.receive_migrants(rejected)
-            accepted_ids = [m.id for m in migrants if m not in rejected]
-            if accepted_ids:
-                self.migration_log.append(MigrationEvent(
-                    generation=self.generation,
-                    source_pop=src_name,
-                    target_pop=tgt_name,
-                    migrant_ids=accepted_ids,
-                    count=len(accepted_ids),
-                ))
+                tgt = self.islands[tgt_name]
+                accepted_ids: List[str] = []
+                in_flight: List = list(migrants)
+                hard_error: Exception | None = None
+                while in_flight:
+                    m = in_flight[0]
+                    if m.id in tgt.pop._id_set:
+                        in_flight.pop(0)
+                        if m.id not in src.pop._id_set:
+                            src.pop._register(m)
+                        continue
+                    try:
+                        tgt.pop._register(m)
+                        in_flight.pop(0)
+                        accepted_ids.append(m.id)
+                    except Exception as exc:
+                        hard_error = exc
+                        break
+                if accepted_ids:
+                    self.migration_log.append(MigrationEvent(
+                        generation=self.generation,
+                        source_pop=src_name,
+                        target_pop=tgt_name,
+                        migrant_ids=list(accepted_ids),
+                        count=len(accepted_ids),
+                    ))
+                for m in in_flight:
+                    if m.id not in src.pop._id_set:
+                        try:
+                            src.pop._register(m)
+                        except Exception:
+                            if m.id not in src.pop._id_set:
+                                src.pop.organisms.append(m)
+                                src.pop._id_set.add(m.id)
+                if hard_error is not None:
+                    raise hard_error
+        except Exception:
+            for src_name, _tgt_name, migrants in pending:
+                src = self.islands[src_name]
+                for m in migrants:
+                    if m.id not in src.pop._id_set:
+                        try:
+                            src.pop._register(m)
+                        except Exception:
+                            if m.id not in src.pop._id_set:
+                                src.pop.organisms.append(m)
+                                src.pop._id_set.add(m.id)
+            raise
 
     def step(self) -> Dict[str, Any]:
         reports = {}
