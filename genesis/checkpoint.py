@@ -156,11 +156,13 @@ class CheckpointStore:
             "rng": population.rng.getstate(),
             "vec_eval": getattr(population, "_vec_eval", None),
             "history": getattr(population, "_checkpoint_history", None),
+            "gen_history": list(getattr(population, "history", []) or []),
             "breeding_innov": population.breeding.innov,
             "breeding_config": getattr(population.breeding, "config", None),
             "selection_config": getattr(population.selection, "config", None) if hasattr(population, "selection") else None,
             "speciation_config": getattr(population.speciation, "config", None) if hasattr(population, "speciation") else None,
             "evaluator_config": getattr(population.evaluator, "config", None) if hasattr(population, "evaluator") else None,
+            "torch_rng_attr": getattr(population, "_torch_rng_state", None),
         }
         prev_torch = torch.get_rng_state()
         prev_torch_attr = getattr(population, "_torch_rng_state", None)
@@ -187,7 +189,22 @@ class CheckpointStore:
             population._vec_eval = snap["vec_eval"]
             if snap["history"] is not None:
                 population._checkpoint_history = snap["history"]
-            if prev_torch_attr is not None:
+            elif hasattr(population, "_checkpoint_history"):
+                try:
+                    delattr(population, "_checkpoint_history")
+                except Exception:
+                    population._checkpoint_history = None
+            if "gen_history" in snap:
+                population.history = list(snap["gen_history"])
+            if "torch_rng_attr" in snap:
+                if snap["torch_rng_attr"] is None and hasattr(population, "_torch_rng_state"):
+                    try:
+                        delattr(population, "_torch_rng_state")
+                    except Exception:
+                        population._torch_rng_state = None
+                else:
+                    population._torch_rng_state = snap["torch_rng_attr"]
+            elif prev_torch_attr is not None:
                 population._torch_rng_state = prev_torch_attr
             try:
                 torch.set_rng_state(prev_torch)
