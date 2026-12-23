@@ -100,16 +100,23 @@ class Population:
         self.history.append(self._report(0, 0, 0))
 
     def _evaluate_all(self) -> None:
-        if getattr(self.config, "use_vectorized_eval", False) and len(self.organisms) > 4:
-            try:
-                from .vectorized import VectorizedFitnessEvaluator
-                if self._vec_eval is None:
-                    self._vec_eval = VectorizedFitnessEvaluator(
-                        self.config, device=getattr(self.config, "device", "auto"))
-                self._vec_eval.evaluate_population(self.organisms, self.generation)
-                return
-            except Exception:
-                pass
+        """Evaluate every organism.
+
+        When ``config.use_vectorized_eval`` is True and the population is large
+        enough, vectorized evaluation is used. Failures propagate to the caller;
+        sequential evaluation is *never* used as an automatic fallback after a
+        vectorized failure. Sequential evaluation runs only when vectorized
+        eval is explicitly disabled (or the population is tiny).
+        """
+        use_vec = bool(getattr(self.config, "use_vectorized_eval", False)) and len(self.organisms) > 4
+        if use_vec:
+            from .vectorized import VectorizedFitnessEvaluator
+            if self._vec_eval is None:
+                self._vec_eval = VectorizedFitnessEvaluator(
+                    self.config, device=getattr(self.config, "device", "auto"))
+            # Do not catch: vectorized failures must surface.
+            self._vec_eval.evaluate_population(self.organisms, self.generation)
+            return
         for org in self.organisms:
             self.evaluator.evaluate(org, self.generation)
 
