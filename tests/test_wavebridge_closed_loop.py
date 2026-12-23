@@ -1,6 +1,8 @@
 """Closed-loop synthetic MetaField ↔ WaveBridge test (no hardware)."""
 
 from __future__ import annotations
+import pytest
+pytest.importorskip("wavebridge", reason="wavebridge optional dependency not installed")
 
 import sys
 from pathlib import Path
