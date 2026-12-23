@@ -15,7 +15,7 @@ from .genome import InnovationTracker
 from .organism import Organism
 
 
-CHECKPOINT_VERSION = 1
+CHECKPOINT_VERSION = 2
 
 
 @dataclass
@@ -65,6 +65,9 @@ class CheckpointStore:
         notes: str = "",
         retention: str = "full",
         rng_state: Optional[Any] = None,
+        torch_rng_state: Optional[Any] = None,
+        ecosystem_state: Optional[Dict[str, Any]] = None,
+        migration_history: Optional[List[Dict[str, Any]]] = None,
     ) -> Path:
         meta = CheckpointMeta(
             experiment_id=experiment_id,
@@ -88,6 +91,9 @@ class CheckpointStore:
             "history": history or [],
             "retention": retention,
             "rng_state": rng_state,
+            "torch_rng_state": torch_rng_state,
+            "ecosystem_state": ecosystem_state,
+            "migration_history": migration_history or [],
             "generation": generation,
         }
         if retention == "genome":
@@ -141,6 +147,7 @@ class CheckpointStore:
 
     def restore_into_population(self, data: Dict[str, Any], population) -> CheckpointMeta:
         """Restore organisms, innov, config, generation, and RNG into a live Population."""
+        import torch
         organisms, innov, config, meta, rng_state = self.restore_population(data)
         population.config = config
         population.innov = innov
@@ -159,6 +166,16 @@ class CheckpointStore:
         population.breeding.rng = population.rng
         population.selection.rng = population.rng
         population.speciation.rng = population.rng
+        torch_state = data.get("torch_rng_state")
+        if torch_state is not None:
+            try:
+                if isinstance(torch_state, list):
+                    population._torch_rng_state = torch.tensor(torch_state, dtype=torch.uint8)
+                    torch.set_rng_state(population._torch_rng_state)
+            except Exception:
+                pass
+        if "history" in data and hasattr(population, "history"):
+            population._checkpoint_history = data.get("history") or []
         return meta
 
     def list_checkpoints(self, experiment_id: str) -> List[Path]:
