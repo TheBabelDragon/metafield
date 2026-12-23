@@ -132,6 +132,7 @@ class CheckpointStore:
 
         Stages reconstructed state offline. Snapshots the live population before
         mutation. On any failure the original population is restored exactly.
+        If rollback itself fails, both errors are reported.
         """
         import torch
 
@@ -233,11 +234,22 @@ class CheckpointStore:
 
             if data.get("rng_bundle"):
                 restore_rng_bundle(data["rng_bundle"], population=population)
-        except CheckpointRestoreError:
-            _rollback()
+        except CheckpointRestoreError as exc:
+            try:
+                _rollback()
+            except Exception as rb_exc:
+                raise CheckpointRestoreError(
+                    f"restore failed and rollback also failed: restore={exc}; rollback={rb_exc}"
+                ) from rb_exc
             raise
         except Exception as exc:
-            _rollback()
+            try:
+                _rollback()
+            except Exception as rb_exc:
+                raise CheckpointRestoreError(
+                    f"failed to apply restored population; rollback also failed: "
+                    f"apply={exc}; rollback={rb_exc}"
+                ) from rb_exc
             raise CheckpointRestoreError(
                 f"failed to apply restored population (rolled back): {exc}"
             ) from exc
