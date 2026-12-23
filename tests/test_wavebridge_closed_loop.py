@@ -1,15 +1,22 @@
 """Closed-loop synthetic MetaField ↔ WaveBridge test (no hardware)."""
 
 from __future__ import annotations
-import pytest
-pytest.importorskip("wavebridge", reason="wavebridge optional dependency not installed")
 
 import sys
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("wavebridge", reason="wavebridge optional dependency not installed")
+
+import os
 _META = Path(__file__).resolve().parents[1]
-_WB = Path("/home/workdir/artifacts/wavebridge")
-for p in (_META, _WB):
+_WB_CANDIDATES = [
+    Path(os.environ["WAVEBRIDGE_ROOT"]) if os.environ.get("WAVEBRIDGE_ROOT") else None,
+    Path("/home/workdir/artifacts/wavebridge"),
+    _META.parent / "wavebridge",
+]
+for p in [_META, *[c for c in _WB_CANDIDATES if c is not None]]:
     if p.exists() and str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
