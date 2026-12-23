@@ -1,0 +1,334 @@
+"""Multi-population evolutionary ecosystems with migration, regimes, and events."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+import uuid
+
+from .config import GenesisConfig
+from .genome import InnovationTracker
+from .organism import Organism
+from .population import Population, GenerationReport
+from .checkpoint import CheckpointStore, capture_rng_bundle, restore_rng_bundle
+from .vectorized import VectorizedFitnessEvaluator, resolve_device
+
+
+@dataclass
+class EnvironmentRegime:
+    name: str = "default"
+    fitness_weights: Dict[str, float] = field(default_factory=lambda: {
+        "prediction": 1.0, "adaptation": 0.8, "stability": 0.6,
+        "efficiency": 0.4, "novelty": 0.5, "generalization": 0.7, "robustness": 0.5,
+    })
+    perturbation_scale: float = 0.1
+    catastrophe_probability: float = 0.0
+    catastrophe_mortality: float = 0.3
+    resource_level: float = 1.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "fitness_weights": dict(self.fitness_weights),
+            "perturbation_scale": self.perturbation_scale,
+            "catastrophe_probability": self.catastrophe_probability,
+            "catastrophe_mortality": self.catastrophe_mortality,
+            "resource_level": self.resource_level,
+        }
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "EnvironmentRegime":
+        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+
+
+@dataclass
+class MigrationEvent:
+    generation: int
+    source_pop: str
+    target_pop: str
+    migrant_ids: List[str]
+    count: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "generation": self.generation,
+            "source_pop": self.source_pop,
+            "target_pop": self.target_pop,
+            "migrant_ids": self.migrant_ids,
+            "count": self.count,
+        }
+
+
+@dataclass
+class EcosystemConfig:
+    experiment_id: str = field(default_factory=lambda: str(uuid.uuid4())[:12])
+    population_configs: List[Dict[str, Any]] = field(default_factory=list)
+    migration_rate: float = 0.02
+    migration_interval: int = 5
+    inter_population_breeding: bool = False
+    inter_breed_rate: float = 0.01
+    device: str = "auto"
+    checkpoint_dir: str = "checkpoints/genesis"
+    checkpoint_interval: int = 10
+    retention: str = "full"
+    scale: str = "development"
+
+    SCALE_SIZES = {
+        "development": 1_000,
+        "workstation": 10_000,
+        "heavy": 100_000,
+        "distributed": 1_000_000,
+    }
+
+    def default_pop_size(self) -> int:
+        return self.SCALE_SIZES.get(self.scale, 1_000)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "experiment_id": self.experiment_id,
+            "population_configs": list(self.population_configs),
+            "migration_rate": self.migration_rate,
+            "migration_interval": self.migration_interval,
+            "inter_population_breeding": self.inter_population_breeding,
+            "inter_breed_rate": self.inter_breed_rate,
+            "device": self.device,
+            "checkpoint_dir": self.checkpoint_dir,
+            "checkpoint_interval": self.checkpoint_interval,
+            "retention": self.retention,
+            "scale": self.scale,
+        }
+
+
+class IslandPopulation:
+    def __init__(self, name: str, config: GenesisConfig, regime: Optional[EnvironmentRegime] = None,
+                 shared_innov: Optional[InnovationTracker] = None, device: str = "auto"):
+        self.name = name
+        self.config = config
+        self.regime = regime or EnvironmentRegime(name=name)
+        self.config.fitness_weights = dict(self.regime.fitness_weights)
+        self.config.perturbation_scale = self.regime.perturbation_scale
+        self.pop = Population(self.config)
+        if shared_innov is not None:
+            self.pop.innov = shared_innov
+            self.pop.breeding.innov = shared_innov
+        self.device = device
+        self.vectorized = VectorizedFitnessEvaluator(self.config, device=device)
+        self.use_vectorized = bool(getattr(config, "use_vectorized_eval", True))
+        self.extinct = False
+        self.event_log: List[Dict[str, Any]] = []
+
+    def initialize(self, specializations: Optional[List[str]] = None) -> None:
+        # Disable nested vectorized inside Population.initialize when island drives eval
+        prev = getattr(self.pop.config, "use_vectorized_eval", True)
+        self.pop.config.use_vectorized_eval = False
+        self.pop.initialize(specializations=specializations)
+        self.pop.config.use_vectorized_eval = prev
+        if self.use_vectorized:
+            self.vectorized.evaluate_population(self.pop.organisms, self.pop.generation)
+
+    def step(self) -> GenerationReport:
+        if self.extinct or not self.pop.organisms:
+            self.extinct = True
+            return GenerationReport(
+                generation=self.pop.generation, population_size=0, best_fitness=0.0,
+                mean_fitness=0.0, median_fitness=0.0, species_count=0, genetic_diversity=0.0,
+                successful_reproductions=0, mutation_events=0, trait_frequencies={},
+                lineage_survival=0.0, best_organism_id="",
+            )
+        if self.pop.rng.random() < self.regime.catastrophe_probability:
+            self._apply_catastrophe()
+        prev = getattr(self.pop.config, "use_vectorized_eval", True)
+        self.pop.config.use_vectorized_eval = False
+        report = self.pop.step()
+        self.pop.config.use_vectorized_eval = prev
+        if self.use_vectorized and self.pop.organisms:
+            self.vectorized.evaluate_population(self.pop.organisms, self.pop.generation)
+            for o in self.pop.organisms:
+                if o.fitness is not None:
+                    o.adjusted_fitness = o.fitness.scalar(self.pop.config.fitness_weights)
+        return report
+
+    def _apply_catastrophe(self) -> None:
+        mort = self.regime.catastrophe_mortality
+        survivors = [o for o in self.pop.organisms if self.pop.rng.random() > mort]
+        if not survivors:
+            survivors = self.pop.organisms[: max(1, len(self.pop.organisms) // 10)]
+        self.pop.organisms = survivors
+        self.pop._id_set = {o.id for o in survivors}
+        self.event_log.append({
+            "type": "catastrophe", "generation": self.pop.generation,
+            "survivors": len(survivors),
+        })
+
+    def export_migrants(self, n: int) -> List[Organism]:
+        if n <= 0 or not self.pop.organisms:
+            return []
+        ranked = sorted(self.pop.organisms, key=lambda o: o.adjusted_fitness, reverse=True)
+        n = min(n, max(1, len(ranked) // 5))
+        chosen = ranked[:n]
+        migrants = [o.clone(new_id=False) for o in chosen]
+        keep_ids = {o.id for o in chosen}
+        self.pop.organisms = [o for o in self.pop.organisms if o.id not in keep_ids]
+        self.pop._id_set = {o.id for o in self.pop.organisms}
+        return migrants
+
+    def receive_migrants(self, migrants: List[Organism]) -> List[Organism]:
+        """Accept migrants; return those that could not be accepted (duplicate id)."""
+        rejected = []
+        for m in migrants:
+            if m.id in self.pop._id_set:
+                rejected.append(m)
+                continue
+            self.pop._register(m)
+        return rejected
+
+    def snapshot(self) -> Dict[str, Any]:
+        fits = [o.adjusted_fitness for o in self.pop.organisms] if self.pop.organisms else [0.0]
+        return {
+            "name": self.name,
+            "population_size": len(self.pop.organisms),
+            "generation": self.pop.generation,
+            "best_fitness": max(fits),
+            "mean_fitness": sum(fits) / max(len(fits), 1),
+            "extinct": self.extinct,
+            "regime": self.regime.to_dict(),
+            "events": list(self.event_log[-20:]),
+        }
+
+
+class Ecosystem:
+    def __init__(self, eco_config: Optional[EcosystemConfig] = None):
+        self.eco_config = eco_config or EcosystemConfig()
+        self.device = resolve_device(self.eco_config.device)
+        self.shared_innov = InnovationTracker()
+        self.islands: Dict[str, IslandPopulation] = {}
+        self.migration_log: List[MigrationEvent] = []
+        self.generation = 0
+        self.history: List[Dict[str, Any]] = []
+        self.checkpoint_store = CheckpointStore(self.eco_config.checkpoint_dir)
+        self._branch_id: Optional[str] = None
+
+    def add_island(self, name: str, pop_size: Optional[int] = None,
+                   regime: Optional[EnvironmentRegime] = None, seed: int = 42) -> IslandPopulation:
+        size = pop_size if pop_size is not None else self.eco_config.default_pop_size()
+        cfg = GenesisConfig(
+            population_size=size,
+            seed=seed,
+            device=self.eco_config.device,
+            use_vectorized_eval=True,
+        )
+        island = IslandPopulation(
+            name=name, config=cfg, regime=regime,
+            shared_innov=self.shared_innov, device=self.eco_config.device,
+        )
+        self.islands[name] = island
+        return island
+
+    def _migrate(self) -> None:
+        names = [n for n, i in self.islands.items() if not i.extinct and i.pop.organisms]
+        if len(names) < 2:
+            return
+        rate = self.eco_config.migration_rate
+        staged: List[tuple] = []
+        for src_name in names:
+            src = self.islands[src_name]
+            n_mig = max(1, int(len(src.pop.organisms) * rate))
+            targets = [n for n in names if n != src_name]
+            if not targets:
+                continue
+            tgt_name = src.pop.rng.choice(targets)
+            migrants = src.export_migrants(n_mig)
+            if migrants:
+                staged.append((src_name, tgt_name, migrants))
+        for src_name, tgt_name, migrants in staged:
+            tgt = self.islands[tgt_name]
+            rejected = tgt.receive_migrants(migrants)
+            if rejected:
+                src = self.islands[src_name]
+                src.receive_migrants(rejected)
+            accepted_ids = [m.id for m in migrants if m not in rejected]
+            if accepted_ids:
+                self.migration_log.append(MigrationEvent(
+                    generation=self.generation,
+                    source_pop=src_name,
+                    target_pop=tgt_name,
+                    migrant_ids=accepted_ids,
+                    count=len(accepted_ids),
+                ))
+
+    def step(self) -> Dict[str, Any]:
+        reports = {}
+        for name, island in self.islands.items():
+            if not island.extinct:
+                reports[name] = island.step().to_dict()
+        self.generation += 1
+        for island in self.islands.values():
+            if island.pop.generation < self.generation:
+                island.pop.generation = self.generation
+        if (self.eco_config.migration_interval > 0 and
+                self.generation % self.eco_config.migration_interval == 0):
+            self._migrate()
+        if (self.eco_config.checkpoint_interval > 0 and
+                self.generation % self.eco_config.checkpoint_interval == 0):
+            self.checkpoint()
+        snap = self.snapshot()
+        self.history.append(snap)
+        return snap
+
+    def run(self, generations: int) -> List[Dict[str, Any]]:
+        return [self.step() for _ in range(generations)]
+
+    def checkpoint(self, notes: str = "") -> None:
+        for name, island in self.islands.items():
+            if island.extinct:
+                continue
+            rng_bundle = capture_rng_bundle(population=island.pop)
+            self.checkpoint_store.save(
+                experiment_id=f"{self.eco_config.experiment_id}_{name}",
+                generation=self.generation,
+                organisms=island.pop.organisms,
+                innov=self.shared_innov,
+                config=island.config,
+                history=[r for r in self.history[-5:]],
+                notes=notes,
+                retention=self.eco_config.retention,
+                ecosystem_state=self.snapshot(),
+                migration_history=[m.to_dict() for m in self.migration_log[-50:]],
+                rng_bundle=rng_bundle,
+            )
+
+    def branch(self, label: str) -> "Ecosystem":
+        child_cfg = EcosystemConfig(**{
+            **self.eco_config.to_dict(),
+            "experiment_id": f"{self.eco_config.experiment_id}_branch_{label}",
+        })
+        child = Ecosystem(child_cfg)
+        child.shared_innov = InnovationTracker()
+        child.shared_innov.load_state_dict(self.shared_innov.state_dict())
+        child.generation = self.generation
+        child._branch_id = label
+        child.migration_log = [MigrationEvent(**m.to_dict()) for m in self.migration_log]
+        for name, island in self.islands.items():
+            new_island = child.add_island(
+                name, pop_size=island.config.population_size,
+                regime=EnvironmentRegime.from_dict(island.regime.to_dict()),
+                seed=island.config.seed)
+            new_island.pop.organisms = [o.clone(new_id=False) for o in island.pop.organisms]
+            new_island.pop._id_set = {o.id for o in new_island.pop.organisms}
+            new_island.pop.generation = island.pop.generation
+            new_island.pop.innov = child.shared_innov
+            new_island.pop.breeding.innov = child.shared_innov
+            new_island.extinct = island.extinct
+        return child
+
+    def snapshot(self) -> Dict[str, Any]:
+        return {
+            "experiment_id": self.eco_config.experiment_id, "generation": self.generation,
+            "scale": self.eco_config.scale, "device": str(self.device), "branch_id": self._branch_id,
+            "islands": {n: i.snapshot() for n, i in self.islands.items()},
+            "migration_count": len(self.migration_log),
+            "recent_migrations": [m.to_dict() for m in self.migration_log[-10:]],
+        }
+
+    def total_organisms(self) -> int:
+        return sum(len(i.pop.organisms) for i in self.islands.values() if not i.extinct)
