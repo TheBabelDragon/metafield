@@ -244,13 +244,19 @@ class Ecosystem:
         self.islands[name] = island
         return island
 
-    def _return_migrants_to_source(self, src: "IslandPopulation", migrants: List[Organism]) -> List[str]:
+    def _return_migrants_to_source(
+        self,
+        src: "IslandPopulation",
+        migrants: List[Organism],
+        *,
+        destination: str | None = None,
+    ) -> List[str]:
         """Return migrants to source population.
 
         Prefers ``_register``. On register failure, attempts atomic force-insert.
         Never silently drops migrants. If both register and force-insert fail, the
-        migrant is retained on ``self._unrecovered_migrants`` for diagnosis/retry
-        and a dual-error note is recorded.
+        migrant is retained on ``self._unrecovered_migrants`` with full context
+        (source, destination, generation, organism) for explicit retry.
 
         Returns a list of diagnostic messages (empty on clean recovery).
         """
@@ -282,15 +288,63 @@ class Ecosystem:
                 self._unrecovered_migrants.append({
                     "migrant_id": m.id,
                     "source": src.name,
+                    "destination": destination,
+                    "generation": self.generation,
                     "organism": m,
                     "register_error": repr(reg_exc),
                     "force_insert_error": repr(force_exc),
                 })
                 notes.append(
-                    f"UNRECOVERED migrant {m.id} for {src.name}: "
+                    f"UNRECOVERED migrant {m.id} for {src.name}"
+                    f"(dest={destination}, gen={self.generation}): "
                     f"register={type(reg_exc).__name__}: {reg_exc}; "
                     f"force_insert={type(force_exc).__name__}: {force_exc}"
                 )
+        return notes
+
+    def retry_unrecovered_migrants(self) -> List[str]:
+        """Attempt to return retained unrecovered migrants to their source islands.
+
+        Removes successfully recovered entries from ``_unrecovered_migrants``.
+        Returns diagnostic notes for any remaining failures. Does not invent new
+        RNG draws or alter migration ordering of subsequent transfers.
+        """
+        if not getattr(self, "_unrecovered_migrants", None):
+            return []
+        remaining: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        for entry in list(self._unrecovered_migrants):
+            src_name = entry.get("source")
+            m = entry.get("organism")
+            if src_name not in self.islands or m is None:
+                notes.append(f"cannot retry migrant {entry.get('migrant_id')}: missing source/organism")
+                remaining.append(entry)
+                continue
+            src = self.islands[src_name]
+            if m.id in src.pop._id_set:
+                continue
+            try:
+                src.pop._register(m)
+                continue
+            except Exception as reg_exc:
+                try:
+                    src.pop.organisms = list(src.pop.organisms) + [m]
+                    src.pop._id_set = set(src.pop._id_set) | {m.id}
+                    notes.append(
+                        f"retry force-inserted {m.id} into {src_name} after "
+                        f"register failure: {reg_exc}"
+                    )
+                    continue
+                except Exception as force_exc:
+                    entry = dict(entry)
+                    entry["register_error"] = repr(reg_exc)
+                    entry["force_insert_error"] = repr(force_exc)
+                    remaining.append(entry)
+                    notes.append(
+                        f"UNRECOVERED after retry {m.id} for {src_name}: "
+                        f"register={reg_exc}; force_insert={force_exc}"
+                    )
+        self._unrecovered_migrants = remaining
         return notes
 
     def _migrate(self) -> None:
@@ -349,7 +403,9 @@ class Ecosystem:
                         migrant_ids=list(accepted_ids),
                         count=len(accepted_ids),
                     ))
-                recovery_notes = self._return_migrants_to_source(src, in_flight)
+                recovery_notes = self._return_migrants_to_source(
+                    src, in_flight, destination=tgt_name
+                )
                 unrecovered = [n for n in recovery_notes if n.startswith("UNRECOVERED")]
                 if unrecovered:
                     detail = "; ".join(recovery_notes)
@@ -374,7 +430,9 @@ class Ecosystem:
             outer_notes: List[str] = []
             for src_name, _tgt_name, migrants in pending:
                 src = self.islands[src_name]
-                outer_notes.extend(self._return_migrants_to_source(src, migrants))
+                outer_notes.extend(
+                    self._return_migrants_to_source(src, migrants, destination=_tgt_name)
+                )
             if outer_notes:
                 raise RuntimeError(
                     f"migration failed ({outer_exc}); pending-group recovery notes: "
