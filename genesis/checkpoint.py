@@ -162,9 +162,13 @@ class CheckpointStore:
             "history": getattr(population, "_checkpoint_history", None),
             "gen_history": list(getattr(population, "history", []) or []),
             "breeding_innov": population.breeding.innov,
+            "has_breeding_config": hasattr(population.breeding, "config"),
             "breeding_config": getattr(population.breeding, "config", None),
+            "has_selection_config": hasattr(population, "selection") and hasattr(population.selection, "config"),
             "selection_config": getattr(population.selection, "config", None) if hasattr(population, "selection") else None,
+            "has_speciation_config": hasattr(population, "speciation") and hasattr(population.speciation, "config"),
             "speciation_config": getattr(population.speciation, "config", None) if hasattr(population, "speciation") else None,
+            "has_evaluator_config": hasattr(population, "evaluator") and hasattr(population.evaluator, "config"),
             "evaluator_config": getattr(population.evaluator, "config", None) if hasattr(population, "evaluator") else None,
             "has_torch_rng_attr": hasattr(population, "_torch_rng_state"),
             "torch_rng_attr": getattr(population, "_torch_rng_state", None),
@@ -199,13 +203,13 @@ class CheckpointStore:
             if snap.get("has_speciation_rng") and hasattr(population, "speciation"):
                 _rb("speciation.rng", lambda: setattr(population.speciation, "rng", snap["speciation_rng_ref"]))
             _rb("breeding.innov", lambda: setattr(population.breeding, "innov", snap["breeding_innov"]))
-            if snap["breeding_config"] is not None:
+            if snap.get("has_breeding_config"):
                 _rb("breeding.config", lambda: setattr(population.breeding, "config", snap["breeding_config"]))
-            if snap["selection_config"] is not None:
+            if snap.get("has_selection_config") and hasattr(population, "selection"):
                 _rb("selection.config", lambda: setattr(population.selection, "config", snap["selection_config"]))
-            if snap["speciation_config"] is not None:
+            if snap.get("has_speciation_config") and hasattr(population, "speciation"):
                 _rb("speciation.config", lambda: setattr(population.speciation, "config", snap["speciation_config"]))
-            if snap["evaluator_config"] is not None and hasattr(population, "evaluator"):
+            if snap.get("has_evaluator_config") and hasattr(population, "evaluator"):
                 _rb("evaluator.config", lambda: setattr(population.evaluator, "config", snap["evaluator_config"]))
             if snap.get("has_vec_eval"):
                 population._vec_eval = snap["vec_eval"]
