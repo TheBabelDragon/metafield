@@ -69,19 +69,34 @@ class Population:
         self.organisms.append(org)
 
     def initialize(self, specializations: Optional[List[str]] = None) -> None:
-        specs = specializations or ["predictor", "adapter", "general"]
         self.organisms.clear()
         self._id_set.clear()
-        for i in range(self.config.population_size):
-            spec = specs[i % len(specs)]
+        n = self.config.population_size
+        specs = specializations or ["predictor", "adapter"]
+        half = n // 2
+        for i in range(n):
+            if i < half:
+                spec = specs[0]
+            elif i < 2 * half and len(specs) > 1:
+                spec = specs[1]
+            else:
+                spec = self.rng.choice(specs)
             g = Genome.create_minimal(
                 self.config.input_size, self.config.output_size,
                 self.innov, self.rng, specialization=spec)
-            org = Organism(genome=g, seed=self.rng.randrange(1, 2**31 - 1), generation=0)
+            self.breeding.mutate(g)
+            from .organism import make_organism_id
+            org = Organism(
+                genome=g,
+                organism_id=make_organism_id(self.rng),
+                generation=0,
+                seed=self.rng.randint(0, 2**31 - 1),
+            )
             self._register(org)
         self.generation = 0
         self._evaluate_all()
-        self.speciation.speciate(self.organisms)
+        self.speciation.speciate(self.organisms, 0)
+        self.speciation.apply_fitness_sharing(self.organisms)
         self.history.append(self._report(0, 0, 0))
 
     def _evaluate_all(self) -> None:
@@ -137,12 +152,12 @@ class Population:
             new_orgs.append(child)
         for p1, p2 in pairs:
             child = self.breeding.reproduce(p1, p2, self.generation + 1)
+            mutation_count += len(child.ancestry.mutation_events)
             notes = child.ancestry.inheritance_notes
-            if notes.get("hybrid") == "true":
-                hybrid_count += 1
             if notes.get("cross_spec_mating") == "true":
                 cross_spec_count += 1
-            mutation_count += 1
+            if notes.get("mixed_inheritance") == "true":
+                hybrid_count += 1
             new_orgs.append(child)
         self.organisms = []
         self._id_set.clear()
@@ -150,12 +165,14 @@ class Population:
             self._register(o)
         self.generation += 1
         self._evaluate_all()
-        self.speciation.speciate(self.organisms)
-        report = self._report(len(pairs), mutation_count, hybrid_count, cross_spec_count)
+        self.speciation.speciate(self.organisms, self.generation)
+        self.speciation.apply_fitness_sharing(self.organisms)
+        self.speciation.cull_stagnant()
+        report = self._report(mutation_count, len(pairs), hybrid_count, cross_spec_count)
         self.history.append(report)
         return report
 
-    def _report(self, reproductions: int, mutation_count: int, hybrid_count: int = 0,
+    def _report(self, mutation_count: int, reproductions: int, hybrid_count: int,
                 cross_spec_count: int = 0) -> GenerationReport:
         fits = [o.adjusted_fitness for o in self.organisms]
         best = max(self.organisms, key=lambda o: o.adjusted_fitness)
