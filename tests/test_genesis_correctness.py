@@ -233,15 +233,15 @@ def _eco_fingerprint(eco):
             "hashes": [o.genome.structural_hash() for o in orgs],
             "fitness": [None if o.fitness is None else round(o.adjusted_fitness, 8) for o in orgs],
             "parents": [list(o.parent_ids) for o in orgs],
-            "pop_rng": list(isl.pop.rng.getstate()[1][:16]),
+            "pop_rng": isl.pop.rng.getstate(),
         }
     return {
         "generation": eco.generation,
         "innov_next": eco.shared_innov._next,
         "migration": [m.to_dict() for m in eco.migration_log],
         "islands": islands,
-        "global_py_prefix": list(random.getstate()[1][:8]),
-        "global_torch_sum": int(torch.get_rng_state().sum().item()),
+        "python_rng": random.getstate(),
+        "torch_cpu": torch.get_rng_state().tolist(),
     }
 
 
@@ -276,8 +276,8 @@ def test_ecosystem_continuation_equivalence(tmp_path):
         assert c["fitness"] == r["fitness"]
         assert c["parents"] == r["parents"]
         assert c["pop_rng"] == r["pop_rng"]
-    assert cont_fp["global_py_prefix"] == ref_fp["global_py_prefix"]
-    assert cont_fp["global_torch_sum"] == ref_fp["global_torch_sum"]
+    assert cont_fp["python_rng"] == ref_fp["python_rng"]
+    assert cont_fp["torch_cpu"] == ref_fp["torch_cpu"]
 
 
 def test_migration_identity_lineage_conservation():
