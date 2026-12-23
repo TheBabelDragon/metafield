@@ -23,7 +23,13 @@ jobs:
       - name: Genesis tests
         env:
           PYTHONPATH: "."
-        run: python -m pytest tests/test_genesis.py tests/test_genesis_harness.py -q --tb=short
+        run: |
+          python -m pytest \
+            tests/test_genesis.py \
+            tests/test_genesis_harness.py \
+            tests/test_genesis_correctness.py \
+            tests/test_genesis_massive.py \
+            -q --tb=short
       - name: Project schema / contract tests
         env:
           PYTHONPATH: "."
