@@ -244,6 +244,34 @@ class Ecosystem:
         self.islands[name] = island
         return island
 
+    def _return_migrants_to_source(self, src: "IslandPopulation", migrants: List[Organism]) -> List[str]:
+        """Return migrants to source population.
+
+        Prefers ``_register``. On register failure, force-inserts only to prevent
+        organism loss and records a diagnostic note. Never silently drops migrants.
+        Returns a list of diagnostic messages for any force-insert or anomaly.
+        """
+        notes: List[str] = []
+        for m in migrants:
+            if m.id in src.pop._id_set:
+                continue
+            try:
+                src.pop._register(m)
+            except Exception as exc:
+                # Prevent loss: force-insert atomically, then surface via notes.
+                if m.id not in src.pop._id_set:
+                    src.pop.organisms = list(src.pop.organisms) + [m]
+                    src.pop._id_set = set(src.pop._id_set) | {m.id}
+                    notes.append(
+                        f"force-inserted migrant {m.id} into {src.name} after "
+                        f"register failure: {type(exc).__name__}: {exc}"
+                    )
+                else:
+                    notes.append(
+                        f"migrant {m.id} appeared on {src.name} during failed register: {exc}"
+                    )
+        return notes
+
     def _migrate(self) -> None:
         """Migrate organisms between islands with staged, recoverable transfers.
 
@@ -253,6 +281,7 @@ class Ecosystem:
         the destination is rolled back for that migrant before recovery to the
         source. Unprocessed staged groups are returned to their sources on hard
         failure. Migration log records only successfully committed transfers.
+        Source recovery never silently swallows failures.
         """
         names = [n for n, i in self.islands.items() if not i.extinct and i.pop.organisms]
         if len(names) < 2:
@@ -308,27 +337,29 @@ class Ecosystem:
                         migrant_ids=list(accepted_ids),
                         count=len(accepted_ids),
                     ))
-                for m in in_flight:
-                    if m.id not in src.pop._id_set:
-                        try:
-                            src.pop._register(m)
-                        except Exception:
-                            if m.id not in src.pop._id_set:
-                                src.pop.organisms.append(m)
-                                src.pop._id_set.add(m.id)
+                recovery_notes = self._return_migrants_to_source(src, in_flight)
                 if hard_error is not None:
+                    if recovery_notes:
+                        raise RuntimeError(
+                            f"migration failed ({hard_error}); source recovery notes: "
+                            + "; ".join(recovery_notes)
+                        ) from hard_error
                     raise hard_error
-        except Exception:
+                if recovery_notes:
+                    raise RuntimeError(
+                        "migration source recovery required force-insert: "
+                        + "; ".join(recovery_notes)
+                    )
+        except Exception as outer_exc:
+            outer_notes: List[str] = []
             for src_name, _tgt_name, migrants in pending:
                 src = self.islands[src_name]
-                for m in migrants:
-                    if m.id not in src.pop._id_set:
-                        try:
-                            src.pop._register(m)
-                        except Exception:
-                            if m.id not in src.pop._id_set:
-                                src.pop.organisms.append(m)
-                                src.pop._id_set.add(m.id)
+                outer_notes.extend(self._return_migrants_to_source(src, migrants))
+            if outer_notes:
+                raise RuntimeError(
+                    f"migration failed ({outer_exc}); pending-group recovery notes: "
+                    + "; ".join(outer_notes)
+                ) from outer_exc
             raise
 
     def step(self) -> Dict[str, Any]:
