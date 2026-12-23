@@ -163,6 +163,10 @@ class CheckpointStore:
             "speciation_config": getattr(population.speciation, "config", None) if hasattr(population, "speciation") else None,
             "evaluator_config": getattr(population.evaluator, "config", None) if hasattr(population, "evaluator") else None,
             "torch_rng_attr": getattr(population, "_torch_rng_state", None),
+            # Preserve original RNG object references (may or may not be shared).
+            "breeding_rng_ref": getattr(population.breeding, "rng", None),
+            "selection_rng_ref": getattr(population.selection, "rng", None) if hasattr(population, "selection") else None,
+            "speciation_rng_ref": getattr(population.speciation, "rng", None) if hasattr(population, "speciation") else None,
         }
         prev_torch = torch.get_rng_state()
         prev_torch_attr = getattr(population, "_torch_rng_state", None)
@@ -174,9 +178,19 @@ class CheckpointStore:
             population._id_set = snap["id_set"]
             population.generation = snap["generation"]
             population.rng.setstate(snap["rng"])
-            population.breeding.rng = population.rng
-            population.selection.rng = population.rng
-            population.speciation.rng = population.rng
+            # Restore original component RNG references when captured; fall back to shared.
+            if snap.get("breeding_rng_ref") is not None:
+                population.breeding.rng = snap["breeding_rng_ref"]
+            else:
+                population.breeding.rng = population.rng
+            if snap.get("selection_rng_ref") is not None:
+                population.selection.rng = snap["selection_rng_ref"]
+            elif hasattr(population, "selection"):
+                population.selection.rng = population.rng
+            if snap.get("speciation_rng_ref") is not None:
+                population.speciation.rng = snap["speciation_rng_ref"]
+            elif hasattr(population, "speciation"):
+                population.speciation.rng = population.rng
             population.breeding.innov = snap["breeding_innov"]
             if snap["breeding_config"] is not None:
                 population.breeding.config = snap["breeding_config"]
