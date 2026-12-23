@@ -15,7 +15,7 @@ from .speciation import Species, SpeciationEngine
 from .config import GenesisConfig
 from .provenance import InheritanceReport, GeneProvenance
 from .vectorized import VectorizedFitnessEvaluator, BatchedPhenotype
-from .checkpoint import CheckpointStore, CheckpointMeta
+from .checkpoint import CheckpointStore, CheckpointMeta, CheckpointRestoreError
 from .ecosystem import Ecosystem, EcosystemConfig, EnvironmentRegime, IslandPopulation
 from .observation import ObservationAPI
 
@@ -41,6 +41,7 @@ __all__ = [
     "BatchedPhenotype",
     "CheckpointStore",
     "CheckpointMeta",
+    "CheckpointRestoreError",
     "Ecosystem",
     "EcosystemConfig",
     "EnvironmentRegime",
