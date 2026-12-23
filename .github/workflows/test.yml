@@ -30,6 +30,7 @@ jobs:
             tests/test_genesis_correctness.py \
             tests/test_genesis_massive.py \
             tests/test_genesis_failure_injection.py \
+            tests/test_genesis_atomicity.py \
             -q --tb=short
       - name: Project schema / contract tests
         env:
