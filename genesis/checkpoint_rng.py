@@ -1,71 +1,65 @@
-"""
-Checkpoint RNG capture, validation, and transactional restore for Genesis.
-
-Ownership model
----------------
-* Global RNG: Python ``random`` + Torch CPU (+ CUDA when present).
-  Captured / restored once per ecosystem (or once per single-population checkpoint).
-* Population RNG: the ``random.Random`` instance owned by a Population
-  (and shared with breeding / selection / speciation). Independent per island.
-
-Loading an ecosystem must restore global RNG **once**, then each island's
-population RNG independently — never re-apply global state while iterating islands.
-"""
+"""RNG capture / restore helpers for Genesis checkpoints."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+import time
 
 
-CHECKPOINT_VERSION = 2
-RNG_BUNDLE_VERSION = 2
+CHECKPOINT_VERSION = 3
+
+
+class CheckpointRestoreError(ValueError):
+    """Raised when checkpoint validation or restore fails."""
 
 
 @dataclass
 class CheckpointMeta:
-    version: int = CHECKPOINT_VERSION
-    experiment_id: str = ""
-    generation: int = 0
-    timestamp: float = 0.0
+    experiment_id: str
+    generation: int
+    timestamp: float = field(default_factory=time.time)
     population_size: int = 0
     seed: int = 0
     notes: str = ""
+    version: int = CHECKPOINT_VERSION
 
     def to_dict(self) -> Dict[str, Any]:
         return {
-            "version": self.version,
             "experiment_id": self.experiment_id,
             "generation": self.generation,
             "timestamp": self.timestamp,
             "population_size": self.population_size,
             "seed": self.seed,
             "notes": self.notes,
+            "version": self.version,
         }
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "CheckpointMeta":
-        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
-
-
-class CheckpointRestoreError(ValueError):
-    """Raised when required checkpoint state cannot be restored."""
+        return cls(
+            experiment_id=str(d["experiment_id"]),
+            generation=int(d["generation"]),
+            timestamp=float(d.get("timestamp", time.time())),
+            population_size=int(d.get("population_size", 0)),
+            seed=int(d.get("seed", 0)),
+            notes=str(d.get("notes", "")),
+            version=int(d.get("version", CHECKPOINT_VERSION)),
+        )
 
 
 def capture_global_rng() -> Dict[str, Any]:
-    """Capture process-global Python and Torch RNG state (not population RNG)."""
     import random as _random
     import torch
-    st = _random.getstate()
+
+    py = _random.getstate()
     bundle: Dict[str, Any] = {
-        "bundle_version": RNG_BUNDLE_VERSION,
         "scope": "global",
-        "python_random": list(st[1]),
-        "python_random_version": st[0],
-        "python_random_gauss": st[2],
+        "python_random_version": py[0],
+        "python_random": list(py[1]),
+        "python_random_gauss": py[2],
         "torch_cpu": torch.get_rng_state().tolist(),
         "torch_cuda": None,
-        "cuda_available_at_capture": bool(torch.cuda.is_available()),
     }
     if torch.cuda.is_available():
         bundle["torch_cuda"] = torch.cuda.get_rng_state().tolist()
@@ -73,67 +67,54 @@ def capture_global_rng() -> Dict[str, Any]:
 
 
 def capture_population_rng(population) -> Dict[str, Any]:
-    """Capture only the population-owned Random instance."""
-    if population is None or not hasattr(population, "rng"):
-        raise CheckpointRestoreError("population has no rng to capture")
-    pst = population.rng.getstate()
+    st = population.rng.getstate()
     return {
-        "bundle_version": RNG_BUNDLE_VERSION,
         "scope": "population",
-        "population_rng": [pst[0], list(pst[1]), pst[2]],
+        "population_rng": [st[0], list(st[1]), st[2]],
     }
 
 
 def capture_rng_bundle(population=None) -> Dict[str, Any]:
-    """Capture global RNG and, when population is given, its population RNG."""
-    bundle = capture_global_rng()
-    bundle["scope"] = "combined"
+    """Combined global + optional population RNG snapshot (legacy combined scope)."""
+    import random as _random
+    import torch
+
+    py = _random.getstate()
+    bundle: Dict[str, Any] = {
+        "scope": "combined",
+        "python_random_version": py[0],
+        "python_random": list(py[1]),
+        "python_random_gauss": py[2],
+        "torch_cpu": torch.get_rng_state().tolist(),
+        "torch_cuda": None,
+    }
+    if torch.cuda.is_available():
+        bundle["torch_cuda"] = torch.cuda.get_rng_state().tolist()
     if population is not None and hasattr(population, "rng"):
-        pst = population.rng.getstate()
-        bundle["population_rng"] = [pst[0], list(pst[1]), pst[2]]
+        st = population.rng.getstate()
+        bundle["population_rng"] = [st[0], list(st[1]), st[2]]
     return bundle
 
 
 def _validate_global_fields(bundle: Dict[str, Any]) -> None:
-    import torch
-    if bundle.get("python_random") is None:
+    if "python_random" not in bundle:
         raise CheckpointRestoreError("rng_bundle missing python_random")
     if not isinstance(bundle["python_random"], (list, tuple)):
         raise CheckpointRestoreError("rng_bundle python_random must be a sequence")
-    if bundle.get("torch_cpu") is None:
+    if "torch_cpu" not in bundle:
         raise CheckpointRestoreError("rng_bundle missing torch_cpu")
     if not isinstance(bundle["torch_cpu"], (list, tuple)):
         raise CheckpointRestoreError("rng_bundle torch_cpu must be a sequence")
-    try:
-        torch.tensor(bundle["torch_cpu"], dtype=torch.uint8)
-    except Exception as exc:
-        raise CheckpointRestoreError(
-            f"rng_bundle torch_cpu is not a valid tensor payload: {exc}"
-        ) from exc
     if bundle.get("torch_cuda") is not None:
         if not isinstance(bundle["torch_cuda"], (list, tuple)):
             raise CheckpointRestoreError("rng_bundle torch_cuda must be a sequence")
-        if not torch.cuda.is_available():
-            raise CheckpointRestoreError(
-                "checkpoint contains torch_cuda state but CUDA is not available"
-            )
-        try:
-            torch.tensor(bundle["torch_cuda"], dtype=torch.uint8)
-        except Exception as exc:
-            raise CheckpointRestoreError(
-                f"rng_bundle torch_cuda is not a valid tensor payload: {exc}"
-            ) from exc
-    elif bundle.get("cuda_available_at_capture") and torch.cuda.is_available():
-        raise CheckpointRestoreError(
-            "checkpoint was captured with CUDA available but torch_cuda is missing"
-        )
 
 
 def _validate_population_fields(bundle: Dict[str, Any]) -> None:
-    if bundle.get("population_rng") is None:
+    if "population_rng" not in bundle or bundle["population_rng"] is None:
         raise CheckpointRestoreError("rng_bundle missing population_rng")
     rs = bundle["population_rng"]
-    if not isinstance(rs, (list, tuple)) or len(rs) < 3:
+    if not isinstance(rs, (list, tuple)) or len(rs) < 2:
         raise CheckpointRestoreError("rng_bundle population_rng has invalid structure")
 
 
@@ -141,13 +122,17 @@ def _validate_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> N
     if not bundle:
         raise CheckpointRestoreError("rng_bundle is missing or empty")
     scope = bundle.get("scope", "combined")
-    if scope in ("global", "combined"):
+    if scope == "population":
+        _validate_population_fields(bundle)
+        return
+    if scope == "global":
         _validate_global_fields(bundle)
-    if scope in ("population", "combined") or population is not None:
-        if population is not None or scope == "population":
-            _validate_population_fields(bundle)
-        elif "population_rng" in bundle:
-            _validate_population_fields(bundle)
+        return
+    _validate_global_fields(bundle)
+    if population is not None:
+        if bundle.get("population_rng") is None:
+            raise CheckpointRestoreError("rng_bundle missing population_rng")
+        _validate_population_fields(bundle)
 
 
 def restore_global_rng(bundle: Optional[Dict[str, Any]]) -> None:
@@ -172,19 +157,25 @@ def restore_global_rng(bundle: Optional[Dict[str, Any]]) -> None:
     except CheckpointRestoreError:
         raise
     except Exception as exc:
+        rb_errors = []
         try:
             _random.setstate(prev_python)
-        except Exception:
-            pass
+        except Exception as e:
+            rb_errors.append(f"python_random: {e}")
         try:
             torch.set_rng_state(prev_torch_cpu)
-        except Exception:
-            pass
+        except Exception as e:
+            rb_errors.append(f"torch_cpu: {e}")
         if prev_torch_cuda is not None and torch.cuda.is_available():
             try:
                 torch.cuda.set_rng_state(prev_torch_cuda)
-            except Exception:
-                pass
+            except Exception as e:
+                rb_errors.append(f"torch_cuda: {e}")
+        if rb_errors:
+            raise CheckpointRestoreError(
+                f"failed to restore global rng; rollback also failed: "
+                f"apply={exc}; rollback_errors={rb_errors}"
+            ) from exc
         raise CheckpointRestoreError(
             f"failed to restore global rng (rolled back): {exc}"
         ) from exc
@@ -197,6 +188,9 @@ def restore_population_rng(bundle: Optional[Dict[str, Any]], population) -> None
         raise CheckpointRestoreError("population is required for population RNG restore")
     _validate_population_fields(bundle)
     prev = population.rng.getstate()
+    prev_breed = getattr(getattr(population, "breeding", None), "rng", None)
+    prev_sel = getattr(getattr(population, "selection", None), "rng", None)
+    prev_spec = getattr(getattr(population, "speciation", None), "rng", None)
     try:
         rs = bundle["population_rng"]
         population.rng.setstate((rs[0], tuple(rs[1]), rs[2]))
@@ -207,10 +201,31 @@ def restore_population_rng(bundle: Optional[Dict[str, Any]], population) -> None
         if hasattr(population, "speciation"):
             population.speciation.rng = population.rng
     except Exception as exc:
+        rb_errors = []
         try:
             population.rng.setstate(prev)
-        except Exception:
-            pass
+        except Exception as e:
+            rb_errors.append(f"population_rng: {e}")
+        try:
+            if hasattr(population, "breeding") and prev_breed is not None:
+                population.breeding.rng = prev_breed
+        except Exception as e:
+            rb_errors.append(f"breeding.rng: {e}")
+        try:
+            if hasattr(population, "selection") and prev_sel is not None:
+                population.selection.rng = prev_sel
+        except Exception as e:
+            rb_errors.append(f"selection.rng: {e}")
+        try:
+            if hasattr(population, "speciation") and prev_spec is not None:
+                population.speciation.rng = prev_spec
+        except Exception as e:
+            rb_errors.append(f"speciation.rng: {e}")
+        if rb_errors:
+            raise CheckpointRestoreError(
+                f"failed to restore population_rng; rollback also failed: "
+                f"apply={exc}; rollback_errors={rb_errors}"
+            ) from exc
         raise CheckpointRestoreError(
             f"failed to restore population_rng (rolled back): {exc}"
         ) from exc
@@ -234,8 +249,49 @@ def restore_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> Non
     prev_torch_cpu = torch.get_rng_state()
     prev_torch_cuda = torch.cuda.get_rng_state() if torch.cuda.is_available() else None
     prev_pop = None
+    prev_breed = prev_sel = prev_spec = None
     if population is not None and hasattr(population, "rng"):
         prev_pop = population.rng.getstate()
+        prev_breed = getattr(getattr(population, "breeding", None), "rng", None)
+        prev_sel = getattr(getattr(population, "selection", None), "rng", None)
+        prev_spec = getattr(getattr(population, "speciation", None), "rng", None)
+
+    def _rollback_combined():
+        errors = []
+        try:
+            _random.setstate(prev_python)
+        except Exception as e:
+            errors.append(f"python_random: {e}")
+        try:
+            torch.set_rng_state(prev_torch_cpu)
+        except Exception as e:
+            errors.append(f"torch_cpu: {e}")
+        if prev_torch_cuda is not None and torch.cuda.is_available():
+            try:
+                torch.cuda.set_rng_state(prev_torch_cuda)
+            except Exception as e:
+                errors.append(f"torch_cuda: {e}")
+        if prev_pop is not None and population is not None:
+            try:
+                population.rng.setstate(prev_pop)
+            except Exception as e:
+                errors.append(f"population_rng: {e}")
+            try:
+                if hasattr(population, "breeding") and prev_breed is not None:
+                    population.breeding.rng = prev_breed
+            except Exception as e:
+                errors.append(f"breeding.rng: {e}")
+            try:
+                if hasattr(population, "selection") and prev_sel is not None:
+                    population.selection.rng = prev_sel
+            except Exception as e:
+                errors.append(f"selection.rng: {e}")
+            try:
+                if hasattr(population, "speciation") and prev_spec is not None:
+                    population.speciation.rng = prev_spec
+            except Exception as e:
+                errors.append(f"speciation.rng: {e}")
+        return errors
 
     try:
         version = bundle.get("python_random_version", 3)
@@ -257,76 +313,46 @@ def restore_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> Non
                 population.selection.rng = population.rng
             if hasattr(population, "speciation"):
                 population.speciation.rng = population.rng
-    except CheckpointRestoreError:
-        try:
-            _random.setstate(prev_python)
-        except Exception:
-            pass
-        try:
-            torch.set_rng_state(prev_torch_cpu)
-        except Exception:
-            pass
-        if prev_torch_cuda is not None and torch.cuda.is_available():
-            try:
-                torch.cuda.set_rng_state(prev_torch_cuda)
-            except Exception:
-                pass
-        if prev_pop is not None and population is not None:
-            try:
-                population.rng.setstate(prev_pop)
-            except Exception:
-                pass
+    except CheckpointRestoreError as exc:
+        rb_errors = _rollback_combined()
+        if rb_errors:
+            raise CheckpointRestoreError(
+                f"rng_bundle restore failed and rollback also failed: "
+                f"restore={exc}; rollback_errors={rb_errors}"
+            ) from exc
         raise
     except Exception as exc:
-        try:
-            _random.setstate(prev_python)
-        except Exception:
-            pass
-        try:
-            torch.set_rng_state(prev_torch_cpu)
-        except Exception:
-            pass
-        if prev_torch_cuda is not None and torch.cuda.is_available():
-            try:
-                torch.cuda.set_rng_state(prev_torch_cuda)
-            except Exception:
-                pass
-        if prev_pop is not None and population is not None:
-            try:
-                population.rng.setstate(prev_pop)
-            except Exception:
-                pass
+        rb_errors = _rollback_combined()
+        if rb_errors:
+            raise CheckpointRestoreError(
+                f"failed to restore rng_bundle; rollback also failed: "
+                f"apply={exc}; rollback_errors={rb_errors}"
+            ) from exc
         raise CheckpointRestoreError(
             f"failed to restore rng_bundle (rolled back): {exc}"
         ) from exc
 
 
-def validate_checkpoint_payload(
-    data: Dict[str, Any], require_rng_bundle: bool = False
-) -> None:
+def validate_checkpoint_payload(data: Dict[str, Any], require_rng_bundle: bool = False) -> None:
+    if not isinstance(data, dict):
+        raise CheckpointRestoreError("checkpoint payload must be a dict")
     required = ("meta", "config", "innovation", "organisms")
     missing = [k for k in required if k not in data]
     if missing:
         raise CheckpointRestoreError(f"checkpoint missing required keys: {missing}")
-    if not isinstance(data["organisms"], list) or len(data["organisms"]) == 0:
+    if not isinstance(data["organisms"], list) or not data["organisms"]:
         raise CheckpointRestoreError("checkpoint organisms list is empty or invalid")
-    if "innovation" not in data or not isinstance(data["innovation"], dict):
+    if not isinstance(data["innovation"], dict):
         raise CheckpointRestoreError("checkpoint innovation state is invalid")
     if not isinstance(data["config"], dict):
         raise CheckpointRestoreError("checkpoint config is invalid")
     if not isinstance(data["meta"], dict):
         raise CheckpointRestoreError("checkpoint meta is invalid")
-    ids = []
-    for i, org in enumerate(data["organisms"]):
-        if not isinstance(org, dict):
+    for i, entry in enumerate(data["organisms"]):
+        if not isinstance(entry, dict):
             raise CheckpointRestoreError(f"organism entry {i} is not a dict")
-        if "id" not in org:
+        if "id" not in entry:
             raise CheckpointRestoreError(f"organism entry {i} missing id")
-        if "genome" not in org:
-            raise CheckpointRestoreError(f"organism entry {i} missing genome")
-        ids.append(org["id"])
-    if len(ids) != len(set(ids)):
-        raise CheckpointRestoreError("checkpoint contains duplicate organism ids")
     if require_rng_bundle and not data.get("rng_bundle"):
         raise CheckpointRestoreError("checkpoint missing required rng_bundle")
     if data.get("rng_bundle"):
