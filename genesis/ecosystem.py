@@ -173,7 +173,6 @@ class IslandPopulation:
         return migrants
 
     def receive_migrants(self, migrants: List[Organism]) -> List[Organism]:
-        """Register migrants; return those that cannot be accepted (duplicate ID)."""
         rejected = []
         for m in migrants:
             if m.id in self.pop._id_set:
@@ -227,6 +226,7 @@ class Ecosystem:
         self.history: List[Dict[str, Any]] = []
         self.checkpoint_store = CheckpointStore(self.eco_config.checkpoint_dir)
         self._branch_id: Optional[str] = None
+        self._unrecovered_migrants: List[Dict[str, Any]] = []
 
     def add_island(self, name: str, pop_size: Optional[int] = None,
                    regime: Optional[EnvironmentRegime] = None, seed: int = 42) -> IslandPopulation:
@@ -247,43 +247,54 @@ class Ecosystem:
     def _return_migrants_to_source(self, src: "IslandPopulation", migrants: List[Organism]) -> List[str]:
         """Return migrants to source population.
 
-        Prefers ``_register``. On register failure, force-inserts only to prevent
-        organism loss and records a diagnostic note. Never silently drops migrants.
-        Returns a list of diagnostic messages for any force-insert or anomaly.
+        Prefers ``_register``. On register failure, attempts atomic force-insert.
+        Never silently drops migrants. If both register and force-insert fail, the
+        migrant is retained on ``self._unrecovered_migrants`` for diagnosis/retry
+        and a dual-error note is recorded.
+
+        Returns a list of diagnostic messages (empty on clean recovery).
         """
         notes: List[str] = []
+        if not hasattr(self, "_unrecovered_migrants"):
+            self._unrecovered_migrants = []
         for m in migrants:
             if m.id in src.pop._id_set:
                 continue
+            reg_exc: Exception | None = None
             try:
                 src.pop._register(m)
+                continue
             except Exception as exc:
-                if m.id not in src.pop._id_set:
-                    src.pop.organisms = list(src.pop.organisms) + [m]
-                    src.pop._id_set = set(src.pop._id_set) | {m.id}
-                    notes.append(
-                        f"force-inserted migrant {m.id} into {src.name} after "
-                        f"register failure: {type(exc).__name__}: {exc}"
-                    )
-                else:
-                    notes.append(
-                        f"migrant {m.id} appeared on {src.name} during failed register: {exc}"
-                    )
+                reg_exc = exc
+            if m.id in src.pop._id_set:
+                notes.append(
+                    f"migrant {m.id} appeared on {src.name} during failed register: {reg_exc}"
+                )
+                continue
+            try:
+                src.pop.organisms = list(src.pop.organisms) + [m]
+                src.pop._id_set = set(src.pop._id_set) | {m.id}
+                notes.append(
+                    f"force-inserted migrant {m.id} into {src.name} after "
+                    f"register failure: {type(reg_exc).__name__}: {reg_exc}"
+                )
+            except Exception as force_exc:
+                self._unrecovered_migrants.append({
+                    "migrant_id": m.id,
+                    "source": src.name,
+                    "organism": m,
+                    "register_error": repr(reg_exc),
+                    "force_insert_error": repr(force_exc),
+                })
+                notes.append(
+                    f"UNRECOVERED migrant {m.id} for {src.name}: "
+                    f"register={type(reg_exc).__name__}: {reg_exc}; "
+                    f"force_insert={type(force_exc).__name__}: {force_exc}"
+                )
         return notes
 
     def _migrate(self) -> None:
-        """Migrate organisms between islands with staged, recoverable transfers.
-
-        Export removes organisms from the source into a staging list. Delivery
-        is per-organism. A transfer is committed only after destination
-        ``_register`` returns successfully. If registration mutates then raises,
-        the destination is rolled back for that migrant before recovery to the
-        source. Duplicate-return keeps the migrant in-flight until source
-        recovery succeeds so exceptions cannot strand staged organisms.
-        Unprocessed staged groups are returned to their sources on hard failure.
-        Migration log records only successfully committed transfers.
-        Source recovery never silently swallows failures.
-        """
+        """Migrate organisms between islands with staged, recoverable transfers."""
         names = [n for n, i in self.islands.items() if not i.extinct and i.pop.organisms]
         if len(names) < 2:
             return
@@ -312,9 +323,6 @@ class Ecosystem:
                 while in_flight:
                     m = in_flight[0]
                     if m.id in tgt.pop._id_set:
-                        # Duplicate at destination: do not commit; return to source.
-                        # Keep migrant in in_flight until source recovery succeeds so an
-                        # exception during return cannot strand the staged organism.
                         try:
                             if m.id not in src.pop._id_set:
                                 src.pop._register(m)
@@ -342,6 +350,14 @@ class Ecosystem:
                         count=len(accepted_ids),
                     ))
                 recovery_notes = self._return_migrants_to_source(src, in_flight)
+                unrecovered = [n for n in recovery_notes if n.startswith("UNRECOVERED")]
+                if unrecovered:
+                    detail = "; ".join(recovery_notes)
+                    if hard_error is not None:
+                        raise RuntimeError(
+                            f"migration failed ({hard_error}); incomplete recovery: {detail}"
+                        ) from hard_error
+                    raise RuntimeError(f"migration incomplete recovery: {detail}")
                 if hard_error is not None:
                     if recovery_notes:
                         raise RuntimeError(
