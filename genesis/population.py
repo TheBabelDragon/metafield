@@ -63,10 +63,20 @@ class Population:
         self._vec_eval = None
 
     def _register(self, org: Organism) -> None:
+        """Register organism into this population.
+
+        Atomic: on any failure the population is left unchanged (no half-inserted
+        id in ``_id_set`` without a matching organism entry, and vice versa).
+        """
         if org.id in self._id_set:
             raise ValueError(f"Duplicate organism id: {org.id}")
-        self._id_set.add(org.id)
-        self.organisms.append(org)
+        # Stage then commit so a post-check failure cannot leave a ghost id.
+        new_ids = set(self._id_set)
+        new_ids.add(org.id)
+        new_orgs = list(self.organisms)
+        new_orgs.append(org)
+        self._id_set = new_ids
+        self.organisms = new_orgs
 
     def initialize(self, specializations: Optional[List[str]] = None) -> None:
         self.organisms.clear()
