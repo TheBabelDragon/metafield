@@ -75,7 +75,6 @@ def capture_population_rng(population) -> Dict[str, Any]:
 
 
 def capture_rng_bundle(population=None) -> Dict[str, Any]:
-    """Combined global + optional population RNG snapshot (legacy combined scope)."""
     import random as _random
     import torch
 
@@ -188,17 +187,20 @@ def restore_population_rng(bundle: Optional[Dict[str, Any]], population) -> None
         raise CheckpointRestoreError("population is required for population RNG restore")
     _validate_population_fields(bundle)
     prev = population.rng.getstate()
-    prev_breed = getattr(getattr(population, "breeding", None), "rng", None)
-    prev_sel = getattr(getattr(population, "selection", None), "rng", None)
-    prev_spec = getattr(getattr(population, "speciation", None), "rng", None)
+    has_breed = hasattr(population, "breeding") and hasattr(population.breeding, "rng")
+    has_sel = hasattr(population, "selection") and hasattr(population.selection, "rng")
+    has_spec = hasattr(population, "speciation") and hasattr(population.speciation, "rng")
+    prev_breed = getattr(population.breeding, "rng", None) if has_breed else None
+    prev_sel = getattr(population.selection, "rng", None) if has_sel else None
+    prev_spec = getattr(population.speciation, "rng", None) if has_spec else None
     try:
         rs = bundle["population_rng"]
         population.rng.setstate((rs[0], tuple(rs[1]), rs[2]))
-        if hasattr(population, "breeding"):
+        if has_breed:
             population.breeding.rng = population.rng
-        if hasattr(population, "selection"):
+        if has_sel:
             population.selection.rng = population.rng
-        if hasattr(population, "speciation"):
+        if has_spec:
             population.speciation.rng = population.rng
     except Exception as exc:
         rb_errors = []
@@ -207,17 +209,17 @@ def restore_population_rng(bundle: Optional[Dict[str, Any]], population) -> None
         except Exception as e:
             rb_errors.append(f"population_rng: {e}")
         try:
-            if hasattr(population, "breeding") and prev_breed is not None:
+            if has_breed:
                 population.breeding.rng = prev_breed
         except Exception as e:
             rb_errors.append(f"breeding.rng: {e}")
         try:
-            if hasattr(population, "selection") and prev_sel is not None:
+            if has_sel:
                 population.selection.rng = prev_sel
         except Exception as e:
             rb_errors.append(f"selection.rng: {e}")
         try:
-            if hasattr(population, "speciation") and prev_spec is not None:
+            if has_spec:
                 population.speciation.rng = prev_spec
         except Exception as e:
             rb_errors.append(f"speciation.rng: {e}")
@@ -250,11 +252,15 @@ def restore_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> Non
     prev_torch_cuda = torch.cuda.get_rng_state() if torch.cuda.is_available() else None
     prev_pop = None
     prev_breed = prev_sel = prev_spec = None
+    has_breed = has_sel = has_spec = False
     if population is not None and hasattr(population, "rng"):
         prev_pop = population.rng.getstate()
-        prev_breed = getattr(getattr(population, "breeding", None), "rng", None)
-        prev_sel = getattr(getattr(population, "selection", None), "rng", None)
-        prev_spec = getattr(getattr(population, "speciation", None), "rng", None)
+        has_breed = hasattr(population, "breeding") and hasattr(population.breeding, "rng")
+        has_sel = hasattr(population, "selection") and hasattr(population.selection, "rng")
+        has_spec = hasattr(population, "speciation") and hasattr(population.speciation, "rng")
+        prev_breed = getattr(population.breeding, "rng", None) if has_breed else None
+        prev_sel = getattr(population.selection, "rng", None) if has_sel else None
+        prev_spec = getattr(population.speciation, "rng", None) if has_spec else None
 
     def _rollback_combined():
         errors = []
@@ -277,17 +283,17 @@ def restore_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> Non
             except Exception as e:
                 errors.append(f"population_rng: {e}")
             try:
-                if hasattr(population, "breeding") and prev_breed is not None:
+                if has_breed:
                     population.breeding.rng = prev_breed
             except Exception as e:
                 errors.append(f"breeding.rng: {e}")
             try:
-                if hasattr(population, "selection") and prev_sel is not None:
+                if has_sel:
                     population.selection.rng = prev_sel
             except Exception as e:
                 errors.append(f"selection.rng: {e}")
             try:
-                if hasattr(population, "speciation") and prev_spec is not None:
+                if has_spec:
                     population.speciation.rng = prev_spec
             except Exception as e:
                 errors.append(f"speciation.rng: {e}")
@@ -307,11 +313,11 @@ def restore_rng_bundle(bundle: Optional[Dict[str, Any]], population=None) -> Non
                 raise CheckpointRestoreError("rng_bundle missing population_rng")
             rs = bundle["population_rng"]
             population.rng.setstate((rs[0], tuple(rs[1]), rs[2]))
-            if hasattr(population, "breeding"):
+            if has_breed:
                 population.breeding.rng = population.rng
-            if hasattr(population, "selection"):
+            if has_sel:
                 population.selection.rng = population.rng
-            if hasattr(population, "speciation"):
+            if has_spec:
                 population.speciation.rng = population.rng
     except CheckpointRestoreError as exc:
         rb_errors = _rollback_combined()
