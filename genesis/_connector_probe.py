@@ -1,2 +1,1 @@
-# connector push probe
-probe_ok = True
+# probe removed - see ecosystem.py for production code
