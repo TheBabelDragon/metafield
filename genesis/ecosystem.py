@@ -261,6 +261,7 @@ class Ecosystem:
 
         Stage 1: collect exports from all alive islands (removes from sources).
         Stage 2: deliver to targets (adds / replaces only to restore capacity).
+        Unaccepted migrants are always returned to the source (ignore capacity).
         """
         alive = [i for i in self.islands.values() if not i.extinct and len(i.pop.organisms) > 4]
         if len(alive) < 2:
@@ -277,10 +278,22 @@ class Ecosystem:
                 continue
             pending.append((src, tgt, migrants))
         for src, tgt, migrants in pending:
+            before = len(tgt.pop.organisms)
             tgt.receive_migrants(migrants)
-            self.migration_log.append(MigrationEvent(
-                generation=self.generation, source_pop=src.name, target_pop=tgt.name,
-                migrant_ids=[m.id for m in migrants], count=len(migrants)))
+            accepted = len(tgt.pop.organisms) - before
+            if accepted < len(migrants):
+                leftover = migrants[accepted:]
+                # Always return unaccepted to source (ignore capacity) to conserve population
+                for m in leftover:
+                    if m.id not in src.pop._id_set:
+                        src.pop._register(m.clone(new_id=False))
+                accepted_migrants = migrants[:accepted]
+            else:
+                accepted_migrants = migrants
+            if accepted_migrants:
+                self.migration_log.append(MigrationEvent(
+                    generation=self.generation, source_pop=src.name, target_pop=tgt.name,
+                    migrant_ids=[m.id for m in accepted_migrants], count=len(accepted_migrants)))
 
     def run(self, generations: int) -> List[Dict[str, Any]]:
         return [self.step() for _ in range(generations)]
