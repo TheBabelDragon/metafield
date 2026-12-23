@@ -278,8 +278,15 @@ class Ecosystem:
                 )
                 continue
             try:
-                src.pop.organisms = list(src.pop.organisms) + [m]
-                src.pop._id_set = set(src.pop._id_set) | {m.id}
+                prev_orgs = src.pop.organisms
+                prev_ids = src.pop._id_set
+                try:
+                    src.pop.organisms = list(prev_orgs) + [m]
+                    src.pop._id_set = set(prev_ids) | {m.id}
+                except Exception:
+                    src.pop.organisms = prev_orgs
+                    src.pop._id_set = prev_ids
+                    raise
                 notes.append(
                     f"force-inserted migrant {m.id} into {src.name} after "
                     f"register failure: {type(reg_exc).__name__}: {reg_exc}"
@@ -328,8 +335,15 @@ class Ecosystem:
                 continue
             except Exception as reg_exc:
                 try:
-                    src.pop.organisms = list(src.pop.organisms) + [m]
-                    src.pop._id_set = set(src.pop._id_set) | {m.id}
+                    prev_orgs = src.pop.organisms
+                    prev_ids = src.pop._id_set
+                    try:
+                        src.pop.organisms = list(prev_orgs) + [m]
+                        src.pop._id_set = set(prev_ids) | {m.id}
+                    except Exception:
+                        src.pop.organisms = prev_orgs
+                        src.pop._id_set = prev_ids
+                        raise
                     notes.append(
                         f"retry force-inserted {m.id} into {src_name} after "
                         f"register failure: {reg_exc}"
@@ -462,12 +476,18 @@ class Ecosystem:
     def run(self, generations: int) -> List[Dict[str, Any]]:
         return [self.step() for _ in range(generations)]
 
-    def checkpoint(self, notes: str = "") -> None:
+    def checkpoint(self, notes: str = ""):
+        """Persist per-island and full-ecosystem checkpoints.
+
+        Returns a dict with ``island_paths`` (per non-extinct island) and
+        ``ecosystem_path`` (full ecosystem file) for observatory/clients.
+        """
+        island_paths = {}
         for name, island in self.islands.items():
             if island.extinct:
                 continue
             rng_bundle = capture_rng_bundle(population=island.pop)
-            self.checkpoint_store.save(
+            path = self.checkpoint_store.save(
                 experiment_id=f"{self.eco_config.experiment_id}_{name}",
                 generation=self.generation,
                 organisms=island.pop.organisms,
@@ -480,8 +500,10 @@ class Ecosystem:
                 migration_history=[m.to_dict() for m in self.migration_log[-50:]],
                 rng_bundle=rng_bundle,
             )
+            island_paths[name] = str(path)
         from .ecosystem_persist import save_ecosystem as _save
-        _save(self, notes=notes)
+        eco_path = _save(self, notes=notes)
+        return {"island_paths": island_paths, "ecosystem_path": str(eco_path)}
 
     def save_ecosystem(self, notes: str = ""):
         from .ecosystem_persist import save_ecosystem as _save
