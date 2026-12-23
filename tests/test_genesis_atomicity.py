@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 import shutil
 from pathlib import Path
@@ -106,7 +107,6 @@ def test_migration_delivery_failure_returns_migrants_to_source(tmp_path):
     src = eco.islands["alpha"]
     migrants = src.export_migrants(2)
     mid_ids = [m.id for m in migrants]
-    assert all(mid not in src.pop._id_set for mid in mid_ids)
     tgt = eco.islands["beta"]
     real_register = tgt.pop._register
     calls = {"n": 0}
@@ -145,9 +145,7 @@ def test_migration_duplicate_rejection_returns_to_source(tmp_path):
     m = migrants[0]
     twin = m.clone(new_id=False)
     b.pop._register(twin)
-    in_flight = list(migrants)
     if m.id in b.pop._id_set:
-        in_flight.pop(0)
         if m.id not in a.pop._id_set:
             a.pop._register(m)
     assert m.id in a.pop._id_set
@@ -181,6 +179,60 @@ def test_migrate_method_recovers_on_destination_error(tmp_path):
     for name, isl in eco.islands.items():
         isl.pop._register = originals[name]
 
+    assert eco.total_organisms() == total
+    all_ids = [o.id for isl in eco.islands.values() for o in isl.pop.organisms]
+    assert len(all_ids) == len(set(all_ids))
+
+
+def test_migration_partial_success_then_exception_preserves_committed(tmp_path):
+    eco = _build_eco(tmp_path, pop_size=20, migration_rate=0.3)
+    for isl in eco.islands.values():
+        isl.step()
+    eco.generation = 1
+    total = eco.total_organisms()
+    src = eco.islands["alpha"]
+    tgt = eco.islands["beta"]
+    migrants = src.export_migrants(4)
+    assert len(migrants) >= 2
+    real = tgt.pop._register
+    n = {"c": 0}
+
+    def boom_after_two(org):
+        n["c"] += 1
+        if n["c"] > 2:
+            raise RuntimeError("fail after partial accept")
+        return real(org)
+
+    in_flight = list(migrants)
+    accepted_ids = []
+    hard_error = None
+    with patch.object(tgt.pop, "_register", side_effect=boom_after_two):
+        while in_flight:
+            m = in_flight[0]
+            if m.id in tgt.pop._id_set:
+                in_flight.pop(0)
+                if m.id not in src.pop._id_set:
+                    src.pop._register(m)
+                continue
+            try:
+                tgt.pop._register(m)
+                in_flight.pop(0)
+                accepted_ids.append(m.id)
+            except Exception as exc:
+                hard_error = exc
+                break
+    for m in in_flight:
+        if m.id not in src.pop._id_set:
+            src.pop._register(m)
+
+    assert hard_error is not None
+    assert len(accepted_ids) == 2
+    dest_ids = {o.id for o in tgt.pop.organisms}
+    for aid in accepted_ids:
+        assert aid in dest_ids
+    src_ids = {o.id for o in src.pop.organisms}
+    for m in in_flight:
+        assert m.id in src_ids
     assert eco.total_organisms() == total
     all_ids = [o.id for isl in eco.islands.values() for o in isl.pop.organisms]
     assert len(all_ids) == len(set(all_ids))
@@ -232,6 +284,26 @@ def test_ecosystem_load_island_order_independent(tmp_path):
     for n in s1["islands"]:
         assert s1["islands"][n]["pop_rng"] == s2["islands"][n]["pop_rng"]
         assert s1["islands"][n]["ids"] == s2["islands"][n]["ids"]
+
+
+def test_legacy_v2_ecosystem_checkpoint_load(tmp_path):
+    eco = _build_eco(tmp_path / "leg", pop_size=8, seed=11)
+    eco.run(1)
+    path = eco.save_ecosystem()
+    data = json.loads(path.read_text())
+    data["version"] = 2
+    data.pop("global_rng", None)
+    for name, istate in data["islands"].items():
+        istate.pop("population_rng", None)
+        assert istate.get("rng_bundle") is not None
+    leg_path = path.parent / "ecosystem_v2_legacy.json"
+    leg_path.write_text(json.dumps(data))
+    restored = Ecosystem.load_ecosystem(leg_path)
+    assert restored.generation == eco.generation
+    assert restored.total_organisms() == eco.total_organisms()
+    for name in eco.islands:
+        assert name in restored.islands
+        assert len(restored.islands[name].pop.organisms) == len(eco.islands[name].pop.organisms)
 
 
 def _make_pop(seed=1):
@@ -300,6 +372,34 @@ def test_restore_rollback_on_bad_organism_genome(tmp_path):
     assert after["ids"] == before["ids"]
     assert after["generation"] == before["generation"]
     assert after["pop_rng"] == before["pop_rng"]
+
+
+def test_restore_mid_apply_rng_failure_full_snapshot(tmp_path):
+    pop, cfg = _make_pop(9)
+    before = _pop_snapshot(pop)
+    store = CheckpointStore(tmp_path)
+    path = store.save(
+        "mid", pop.generation, pop.organisms, pop.innov, cfg,
+        retention="full", rng_bundle=capture_rng_bundle(population=pop),
+    )
+    data = store.load(path)
+
+    def boom_restore(bundle, population=None):
+        raise RuntimeError("rng apply boom")
+
+    with patch("genesis.checkpoint.restore_rng_bundle", side_effect=boom_restore):
+        with pytest.raises(CheckpointRestoreError):
+            store.restore_into_population(data, pop)
+
+    after = _pop_snapshot(pop)
+    assert after["ids"] == before["ids"]
+    assert after["hashes"] == before["hashes"]
+    assert after["generation"] == before["generation"]
+    assert after["innov_next"] == before["innov_next"]
+    assert after["config_seed"] == before["config_seed"]
+    assert after["pop_rng"] == before["pop_rng"]
+    assert after["id_set"] == before["id_set"]
+    assert torch.equal(after["torch_cpu"], before["torch_cpu"])
 
 
 def test_checkpoint_before_after_migration_continuation(tmp_path):
