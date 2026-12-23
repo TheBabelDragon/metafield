@@ -135,6 +135,7 @@ class CheckpointStore:
         If rollback itself fails, both errors are reported.
         """
         import torch
+        import random as _random
 
         validate_checkpoint_payload(data, require_rng_bundle=False)
         if data.get("rng_bundle"):
@@ -154,6 +155,7 @@ class CheckpointStore:
             "id_set": set(population._id_set),
             "generation": population.generation,
             "rng": population.rng.getstate(),
+            "python_global_rng": _random.getstate(),
             "vec_eval": getattr(population, "_vec_eval", None),
             "history": getattr(population, "_checkpoint_history", None),
             "gen_history": list(getattr(population, "history", []) or []),
@@ -163,13 +165,14 @@ class CheckpointStore:
             "speciation_config": getattr(population.speciation, "config", None) if hasattr(population, "speciation") else None,
             "evaluator_config": getattr(population.evaluator, "config", None) if hasattr(population, "evaluator") else None,
             "torch_rng_attr": getattr(population, "_torch_rng_state", None),
-            # Preserve original RNG object references (may or may not be shared).
             "breeding_rng_ref": getattr(population.breeding, "rng", None),
             "selection_rng_ref": getattr(population.selection, "rng", None) if hasattr(population, "selection") else None,
             "speciation_rng_ref": getattr(population.speciation, "rng", None) if hasattr(population, "speciation") else None,
         }
         prev_torch = torch.get_rng_state()
         prev_torch_attr = getattr(population, "_torch_rng_state", None)
+
+        rollback_errors: list = []
 
         def _rollback():
             population.config = snap["config"]
@@ -178,7 +181,6 @@ class CheckpointStore:
             population._id_set = snap["id_set"]
             population.generation = snap["generation"]
             population.rng.setstate(snap["rng"])
-            # Restore original component RNG references when captured; fall back to shared.
             if snap.get("breeding_rng_ref") is not None:
                 population.breeding.rng = snap["breeding_rng_ref"]
             else:
@@ -221,9 +223,13 @@ class CheckpointStore:
             elif prev_torch_attr is not None:
                 population._torch_rng_state = prev_torch_attr
             try:
+                _random.setstate(snap["python_global_rng"])
+            except Exception as py_exc:
+                rollback_errors.append(f"python_global_rng: {py_exc}")
+            try:
                 torch.set_rng_state(prev_torch)
-            except Exception:
-                pass
+            except Exception as torch_exc:
+                rollback_errors.append(f"torch_cpu: {torch_exc}")
 
         try:
             population.config = config
@@ -272,6 +278,11 @@ class CheckpointStore:
                 raise CheckpointRestoreError(
                     f"restore failed and rollback also failed: restore={exc}; rollback={rb_exc}"
                 ) from rb_exc
+            if rollback_errors:
+                raise CheckpointRestoreError(
+                    f"restore failed and rollback had errors: restore={exc}; "
+                    f"rollback_errors={rollback_errors}"
+                ) from exc
             raise
         except Exception as exc:
             try:
@@ -281,6 +292,11 @@ class CheckpointStore:
                     f"failed to apply restored population; rollback also failed: "
                     f"apply={exc}; rollback={rb_exc}"
                 ) from rb_exc
+            if rollback_errors:
+                raise CheckpointRestoreError(
+                    f"failed to apply restored population; rollback had errors: "
+                    f"apply={exc}; rollback_errors={rollback_errors}"
+                ) from exc
             raise CheckpointRestoreError(
                 f"failed to apply restored population (rolled back): {exc}"
             ) from exc
