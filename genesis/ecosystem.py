@@ -195,12 +195,19 @@ class IslandPopulation:
         }
 
     def to_state_dict(self):
+        from .checkpoint_rng import capture_population_rng, capture_rng_bundle
         return {
-            "name": self.name, "regime": self.regime.to_dict(), "config": self.config.to_dict(),
-            "generation": self.pop.generation, "extinct": self.extinct, "event_log": list(self.event_log),
+            "name": self.name,
+            "regime": self.regime.to_dict(),
+            "config": self.config.to_dict(),
+            "generation": self.pop.generation,
+            "extinct": self.extinct,
+            "event_log": list(self.event_log),
             "organisms": [o.to_dict() for o in self.pop.organisms],
+            "population_rng": capture_population_rng(self.pop),
             "rng_bundle": capture_rng_bundle(population=self.pop),
-            "use_vectorized": self.use_vectorized, "device": self.device,
+            "use_vectorized": self.use_vectorized,
+            "device": self.device,
         }
 
 
