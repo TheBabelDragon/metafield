@@ -32,6 +32,7 @@ jobs:
             tests/test_genesis_failure_injection.py \
             tests/test_genesis_atomicity.py \
             tests/test_genesis_migration_mutate.py \
+            tests/test_genesis_recovery.py \
             -q --tb=short
       - name: Project schema / contract tests
         env:
