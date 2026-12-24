@@ -8,6 +8,7 @@ on:
 
 jobs:
   unit:
+    name: Genesis / unit (CPU)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,22 +48,73 @@ jobs:
         env:
           PYTHONPATH: "."
         run: python examples/genesis_breeding_demo.py --pop 20 --gens 3 --seed 42
-      - name: Install optional WaveBridge peer dependency
-        continue-on-error: true
+
+  wavebridge:
+    name: WaveBridge integration (required coverage)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install base dependencies
         run: |
+          python -m pip install -U pip
+          pip install pytest numpy
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+      - name: Install WaveBridge peer dependency
+        id: install_wavebridge
+        run: |
+          set -euo pipefail
           git clone --depth 1 https://github.com/TheBabelDragon/wavebridge.git "$HOME/wavebridge"
           echo "WAVEBRIDGE_ROOT=$HOME/wavebridge" >> "$GITHUB_ENV"
+          # Package is importable via PYTHONPATH (repo root contains wavebridge/)
           if [ -f "$HOME/wavebridge/pyproject.toml" ] || [ -f "$HOME/wavebridge/setup.py" ]; then
-            pip install -e "$HOME/wavebridge" || true
+            pip install -e "$HOME/wavebridge"
           fi
-      - name: WaveBridge integration tests
+          export PYTHONPATH="$HOME/wavebridge:${PYTHONPATH:-}"
+          python -c "import wavebridge; print('wavebridge OK', wavebridge.__file__)"
+      - name: Collect WaveBridge tests (must not be empty)
         env:
-          PYTHONPATH: ".:${{ env.WAVEBRIDGE_ROOT }}:/home/workdir/artifacts/wavebridge"
+          PYTHONPATH: ".:${{ env.WAVEBRIDGE_ROOT }}"
         run: |
-          # Skip cleanly when wavebridge is absent; run full behavioral suite when present.
-          python -c "import wavebridge" 2>/dev/null || { echo "wavebridge not installed; skipping integration tests"; exit 0; }
-          python -m pytest \
+          set -euo pipefail
+          python -c "import wavebridge"
+          COLLECTED=$(python -m pytest \
             tests/test_wavebridge_adapter.py \
             tests/test_wavebridge_integration.py \
             tests/test_wavebridge_closed_loop.py \
-            -q --tb=short
+            --collect-only -q)
+          echo "$COLLECTED"
+          COUNT=$(echo "$COLLECTED" | grep -Eo '[0-9]+ tests? collected' | head -1 | grep -Eo '^[0-9]+' || echo 0)
+          echo "collected_count=$COUNT"
+          if [ "${COUNT:-0}" -lt 1 ]; then
+            echo "::error::WaveBridge tests collected 0 items — integration coverage is missing"
+            exit 1
+          fi
+      - name: Run WaveBridge integration tests (fail on skip)
+        env:
+          PYTHONPATH: ".:${{ env.WAVEBRIDGE_ROOT }}"
+        run: |
+          set -euo pipefail
+          python -c "import wavebridge"
+          # Run verbosely so CI logs show actual execution, not module-level skips.
+          set +e
+          OUT=$(python -m pytest \
+            tests/test_wavebridge_adapter.py \
+            tests/test_wavebridge_integration.py \
+            tests/test_wavebridge_closed_loop.py \
+            -v --tb=short -rs 2>&1)
+          RC=$?
+          set -e
+          echo "$OUT"
+          # Reject any skipped result: optional-dep skips must not count as green coverage.
+          if echo "$OUT" | grep -Eiq '(^|[0-9]+ )skipped'; then
+            echo "::error::WaveBridge tests reported skips; dependency or collection is incomplete"
+            exit 1
+          fi
+          if ! echo "$OUT" | grep -Eq '[1-9][0-9]* passed'; then
+            echo "::error::WaveBridge tests did not report any passed tests"
+            exit 1
+          fi
+          exit $RC
