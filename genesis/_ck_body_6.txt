@@ -1,0 +1,41 @@
+"evaluator.config", lambda: setattr(population.evaluator, "config", snap["evaluator_config"]))
+            elif hasattr(population, "evaluator") and hasattr(population.evaluator, "config"):
+                try:
+                    delattr(population.evaluator, "config")
+                except Exception as e:
+                    rollback_errors.append(f"evaluator.config delattr: {e}")
+            if snap.get("has_vec_eval"):
+                population._vec_eval = snap["vec_eval"]
+            elif hasattr(population, "_vec_eval"):
+                try:
+                    delattr(population, "_vec_eval")
+                except Exception as e:
+                    rollback_errors.append(f"_vec_eval delattr: {e}")
+            if snap.get("has_checkpoint_history"):
+                population._checkpoint_history = snap["history"]
+            elif hasattr(population, "_checkpoint_history"):
+                try:
+                    delattr(population, "_checkpoint_history")
+                except Exception as e:
+                    rollback_errors.append(f"_checkpoint_history delattr: {e}")
+            if "gen_history" in snap:
+                population.history = list(snap["gen_history"])
+            if snap.get("has_torch_rng_attr"):
+                population._torch_rng_state = snap["torch_rng_attr"]
+            elif hasattr(population, "_torch_rng_state"):
+                try:
+                    delattr(population, "_torch_rng_state")
+                except Exception as e:
+                    rollback_errors.append(f"_torch_rng_state delattr: {e}")
+            try:
+                _random.setstate(snap["python_global_rng"])
+            except Exception as py_exc:
+                rollback_errors.append(f"python_global_rng: {py_exc}")
+            try:
+                torch.set_rng_state(prev_torch)
+            except Exception as torch_exc:
+                rollback_errors.append(f"torch_cpu: {torch_exc}")
+
+        try:
+            population.config = config
+            pop
