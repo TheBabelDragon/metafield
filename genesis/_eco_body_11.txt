@@ -1,0 +1,44 @@
+ntion=self.eco_config.retention,
+                ecosystem_state=self.snapshot(),
+                migration_history=[m.to_dict() for m in self.migration_log[-50:]],
+                rng_bundle=rng_bundle,
+            )
+            island_paths[name] = str(path)
+        from .ecosystem_persist import save_ecosystem as _save
+        eco_path = _save(self, notes=notes)
+        return {"island_paths": island_paths, "ecosystem_path": str(eco_path)}
+
+    def save_ecosystem(self, notes: str = ""):
+        from .ecosystem_persist import save_ecosystem as _save
+        return _save(self, notes=notes)
+
+    @classmethod
+    def load_ecosystem(cls, path):
+        from .ecosystem_persist import load_ecosystem as _load
+        return _load(path)
+
+    def branch(self, label: str) -> "Ecosystem":
+        child_cfg = EcosystemConfig(**{
+            **self.eco_config.to_dict(),
+            "experiment_id": f"{self.eco_config.experiment_id}_branch_{label}",
+        })
+        child = Ecosystem(child_cfg)
+        child.shared_innov = InnovationTracker()
+        child.shared_innov.load_state_dict(self.shared_innov.state_dict())
+        child.generation = self.generation
+        child._branch_id = label
+        child.migration_log = [MigrationEvent(**m.to_dict()) for m in self.migration_log]
+        for name, island in self.islands.items():
+            new_island = child.add_island(
+                name, pop_size=island.config.population_size,
+                regime=EnvironmentRegime.from_dict(island.regime.to_dict()),
+                seed=island.config.seed)
+            new_island.pop.organisms = [o.clone(new_id=False) for o in island.pop.organisms]
+            new_island.pop._id_set = {o.id for o in new_island.pop.organisms}
+            new_island.pop.generation = island.pop.generation
+            new_island.pop.innov = child.shared_innov
+            new_island.pop.breeding.innov = child.shared_innov
+            new_island.extinct = island.extinct
+        return child
+
+    def snapshot(
