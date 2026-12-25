@@ -1,7 +1,10 @@
 """Multi-population evolutionary ecosystems with migration, regimes, and events."""
-# Compressed source payload (expands to byte-identical module body).
+# Multi-part compressed source (size-safe sequential restore).
 import zlib as _zlib, base64 as _base64
-_src = _zlib.decompress(_base64.b64decode('eNrNXG1z4zaS/q5fgVXqakWH1thzyd6VskptKvGmUrebpGb29sO5VDRNQhJjitSRlGe8Pv337W68gyAteaa2bj54bLDRALob3Q8aL9Pp9K+Hsisu9/X+UKZdUVeMP9blAX9LmyfGs7p9aju+a9mHotuyXbFpiCxmDd8UO97GLK1yqMSrrp1Pp9PJZN3UO5Yk60N3aHiSsGK3r5sOyKq6o7qtpMnTLs3KtG15q4h0UczWBS9zQdg97Ytqo2i+q55i9kORdTH7S9HCz1/21N1yIgkOhyKXTcyzuloXuuqPvOJt0X5PhZJiw6t6xxXFT9DLR+rl35o0e+CNpKqbTVoV7U7R/SL/lp8t+UmCX3VJTM0Ksb3j+FH1bcuzh31dVJ2q9L0ued/VDY9Zlu5Jik21Se4PVV5yFHyLH60yye+RZ/Ch+AfPFb+/65I/Fx0Mvb15TMtDCmXEpi4feZLzxyLjk8nkT1r4E/rJbqrHoqmrHaj2HSl7MWHwr0rhN9Z2DVuyac7XKVjQlL6sRSPJB15stl27IC3dAiVos6zTbgU1SK0zWS1Zp9jBp2WZ7u7zdMGeiQ/+m+4bnkN1ENp0wa7nVzGbpjmII5VFV/P/hKK2S++LsuieqOQPsanP1+siK3iViU9fATGolpeS9Gv4e0N6KYt/GJ7/AcVNfX9oaSSSkpgeI/pvzxvQyD3VSNosLUEWNDgY29X8mmgyECSMut5vebIHbrKLNuFVj3AHCkt9sn8nMlTVocl4UsI8K813kMqECECcrKsTlNes5eU6YpffWsKHGbNaaMk0HAZQWaImcaFWYbhYe46/x+5nT7VAqRube98ir2pfYqqd/hev6oAgVf2BzyNMtJBDLPRHj4ErflXTLTVVjkIlf6I5tOPdts61jnCeCi1lJbi4fOEpifQ27c27aU95UH12cfH8sGCPbF037CGGX4qK5fMCnfUsYsWaPWAJUM6TRE/thOZfmyRgzoEp/1fl32/QoYtmN9p7LYBhR2Vy6OD2yBNQWZc2G965ZRQvqi4pcvAG6K1xrCth+/UBWiCOn8uGTU+VkkyJp1MzAEVqSjxSMy5Fako8Umu4itYq8u0SBaDtEP94nRFFQeswI1+CiGf5rS2dVRRbKlyCgJHAksnKm8Tynxm4qmMJB5lao12WoO5ZDiroZo5gYna7isL8SQqiv6KekFHMSl4Ns4J/wfClsIsI90JK/CM4nQKnFjBQUWw8JuFIEVLM8cdXsyi6XVy/XclooKN8IpCGMnPXcEcCHxBHZqoQJ/jPCSpXbz0CEBBvIJLT7AGSr+k7lSZWj+4bDiG02izYfV2XQPfntGy5RUsE/eaupakhLtCBPj10tYjyBraAFTaawBS3bzYCZ/Xo/Y5fX8n41oFCyMFIZutDWYraMsRquAG+tt6j/qZiirz//ru/3CTvf/qfm/dAYOEHmxQARHJ1dWWhgw9189BqLHF95X3e8vTxiT74X3JQWFPcHzqeK7aG4mhcmVI06CNpAYEZn1Yox2rNWPIB1lDI1IVborAoGoo+m6d0poHyQU6hH8R7hg61aIaLSN77HIVcozZvxzvq0sEqym761dQXr+rgXFAcBgmCjMxEceubcq+amDyKWPzlu39nGuk44JQOV/ElEvjUQzFykhkAIwv80GhDNA+VfXpc+gyoRbj3n9oSVp5mmbXQHUlABEWXJGSasVmvwHJKRAJ3HaiWsgu9kLztITB04D/XFQ9ErXabwkoFmoTVhcWit5DULIKe1RKWhuDwEf9zP8gF7VKOxf0oBgIf5S8g495QZshziT+iEGcfzQMzg/QF2x7gD/Lpg3tgZXPpE7h8YHJCDaPgmcXdNAkWY2uAFS2r6o4kvXCUpXjOBd3SqRamVD5hvIo1xVFYYjntfLQW5suRNbk9QGUlS/GfJ+JDyx'))
-_fname = globals().get("__file__", 'genesis/ecosystem.py')
+from pathlib import Path as _Path
+_dir = _Path(__file__).resolve().parent
+_parts = [(_dir / f"_eco_p{i}.txt").read_text().strip() for i in range(1, 8)]
+_src = _zlib.decompress(_base64.b64decode("".join(_parts)))
+_fname = str(_Path(__file__).resolve())
 exec(compile(_src, _fname, "exec"), globals())
-del _zlib, _base64, _src, _fname
+del _zlib, _base64, _Path, _dir, _parts, _src, _fname
