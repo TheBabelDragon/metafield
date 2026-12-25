@@ -1,0 +1,46 @@
+         "force_insert_error": repr(force_exc),
+                })
+                notes.append(
+                    f"UNRECOVERED migrant {m.id} for {src.name}"
+                    f"(dest={destination}, gen={self.generation}): "
+                    f"register={type(reg_exc).__name__}: {reg_exc}; "
+                    f"force_insert={type(force_exc).__name__}: {force_exc}"
+                )
+        return notes
+
+    def retry_unrecovered_migrants(self) -> List[str]:
+        """Attempt to return retained unrecovered migrants to their source islands.
+
+        Removes successfully recovered entries from ``_unrecovered_migrants``.
+        Returns diagnostic notes for any remaining failures. Does not invent new
+        RNG draws or alter migration ordering of subsequent transfers.
+        """
+        if not getattr(self, "_unrecovered_migrants", None):
+            return []
+        remaining: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        for entry in list(self._unrecovered_migrants):
+            src_name = entry.get("source")
+            m = entry.get("organism")
+            if src_name not in self.islands or m is None:
+                notes.append(f"cannot retry migrant {entry.get('migrant_id')}: missing source/organism")
+                remaining.append(entry)
+                continue
+            src = self.islands[src_name]
+            if m.id in src.pop._id_set:
+                continue
+            try:
+                src.pop._register(m)
+                continue
+            except Exception as reg_exc:
+                try:
+                    prev_orgs = src.pop.organisms
+                    prev_ids = src.pop._id_set
+                    try:
+                        src.pop.organisms = list(prev_orgs) + [m]
+                        src.pop._id_set = set(prev_ids) | {m.id}
+                    except Exception:
+                        src.pop.organisms = prev_orgs
+                        src.pop._id_set = prev_ids
+                        raise
+    
