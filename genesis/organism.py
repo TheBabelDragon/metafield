@@ -10,6 +10,26 @@ import random
 from .genome import Genome, InnovationTracker
 
 
+def make_organism_id(rng: Optional[random.Random] = None) -> str:
+    """
+    Stable identity for organisms.
+
+    When an experiment RNG is supplied, the ID is fully deterministic so
+    checkpoint → resume produces identical lineages. Without an RNG, falls
+    back to uuid4 for ad-hoc construction.
+    """
+    if rng is not None:
+        # 128-bit hex, uuid-shaped for readability
+        return (
+            f"{rng.getrandbits(32):08x}-"
+            f"{rng.getrandbits(16):04x}-"
+            f"{rng.getrandbits(16):04x}-"
+            f"{rng.getrandbits(16):04x}-"
+            f"{rng.getrandbits(48):012x}"
+        )
+    return str(uuid.uuid4())
+
+
 @dataclass
 class AncestryRecord:
     parent_ids: Tuple[str, ...]
@@ -32,7 +52,7 @@ class Organism:
         seed: Optional[int] = None,
         ancestry: Optional[AncestryRecord] = None,
     ):
-        self.id = organism_id or str(uuid.uuid4())
+        self.id = organism_id or make_organism_id()
         self.genome = genome
         self.generation = generation
         self.parent_ids: Tuple[str, ...] = parent_ids or ()
@@ -57,11 +77,11 @@ class Organism:
     def invalidate_phenotype(self) -> None:
         self._phenotype = None
 
-    def clone(self, new_id: bool = True) -> "Organism":
+    def clone(self, new_id: bool = True, rng: Optional[random.Random] = None) -> "Organism":
         g = self.genome.copy()
         return Organism(
             genome=g,
-            organism_id=str(uuid.uuid4()) if new_id else self.id,
+            organism_id=make_organism_id(rng) if new_id else self.id,
             generation=self.generation,
             parent_ids=self.parent_ids,
             seed=self.seed,

@@ -68,6 +68,13 @@ class GenesisConfig:
     eval_horizon: int = 20
     perturbation_scale: float = 0.1
 
+    # Scaling / vectorized evaluation (Genesis massive)
+    device: str = "auto"           # auto | cpu | cuda
+    eval_shard_size: int = 512
+    use_vectorized_eval: bool = True
+    checkpoint_dir: str = "checkpoints/genesis"
+    checkpoint_interval: int = 0   # 0 = disabled at Population level
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             k: (v if not isinstance(v, dict) else dict(v))

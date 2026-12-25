@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Genesis Observatory</title>
+<style>
+:root{--bg:#0b0f14;--panel:#121821;--border:#1e2a3a;--text:#d6e2f0;--muted:#7a8fa6;--accent:#3ecf8e;--warn:#f0a030;--info:#4aa3ff}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+header{display:flex;align-items:center;gap:1rem;padding:.75rem 1.25rem;border-bottom:1px solid var(--border);background:var(--panel)}
+header h1{font-size:1.1rem}
+.badge{font-size:.7rem;color:var(--accent);border:1px solid var(--accent);padding:.15rem .5rem;border-radius:999px}
+.telemetry{margin-left:auto;display:flex;gap:1.25rem;font-size:.8rem;color:var(--muted)}
+.telemetry strong{color:var(--text)}
+.layout{display:grid;grid-template-columns:220px 1fr 300px;height:calc(100vh - 52px)}
+nav{border-right:1px solid var(--border);padding:.75rem;background:var(--panel)}
+nav button{display:block;width:100%;text-align:left;background:transparent;border:none;color:var(--muted);padding:.5rem .75rem;border-radius:6px;cursor:pointer;font-size:.85rem;margin-bottom:2px}
+nav button:hover,nav button.active{background:#1a2433;color:var(--text)}
+nav button.active{border-left:2px solid var(--accent)}
+.controls{padding:.5rem 1rem;border-bottom:1px solid var(--border);display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.controls button,.controls select{background:#1a2433;border:1px solid var(--border);color:var(--text);padding:.4rem .8rem;border-radius:6px;cursor:pointer;font-size:.8rem}
+.controls button.primary{background:#1a3d2e;border-color:var(--accent);color:var(--accent)}
+main{padding:1rem;overflow:auto}
+aside{border-left:1px solid var(--border);padding:.75rem;overflow:auto;background:var(--panel)}
+.panel{background:#0e1520;border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem}
+.panel h2{font-size:.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:.75rem}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+canvas{width:100%;background:#080c12;border-radius:6px;border:1px solid var(--border)}
+table{width:100%;border-collapse:collapse;font-size:.8rem}
+th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--border)}
+th{color:var(--muted);font-weight:500}
+.stat{font-size:1.4rem;font-weight:600}
+.stat-label{font-size:.7rem;color:var(--muted)}
+.pill{display:inline-block;padding:.1rem .45rem;border-radius:999px;font-size:.7rem;background:#1a2433;color:var(--muted)}
+.pill.good{color:var(--accent)}.pill.warn{color:var(--warn)}
+.event-log{font-size:.75rem;max-height:200px;overflow:auto}
+.event-log div{padding:.2rem 0;border-bottom:1px solid #152030;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Genesis Observatory</h1><span class="badge">v1.0</span>
+  <div class="telemetry">
+    <span>gen <strong id="t-gen">—</strong></span>
+    <span>organisms <strong id="t-orgs">—</strong></span>
+    <span>islands <strong id="t-islands">—</strong></span>
+  </div>
+</header>
+<div class="layout">
+<nav id="nav">
+  <button class="active" data-view="overview">Ecosystem Overview</button>
+  <button data-view="populations">Population Density</button>
+  <button data-view="lineage">Lineage Explorer</button>
+  <button data-view="organism">Organism / Genome</button>
+  <button data-view="diversity">Species & Diversity</button>
+  <button data-view="landscape">Fitness Landscape</button>
+  <button data-view="environment">Environmental Field</button>
+  <button data-view="migration">Migration Map</button>
+  <button data-view="control">Simulation Control</button>
+</nav>
+<div style="display:contents">
+  <div class="controls">
+    <button class="primary" id="btn-step">Step 1 gen</button>
+    <button id="btn-step5">Step 5</button>
+    <button id="btn-refresh">Refresh</button>
+    <button id="btn-checkpoint">Checkpoint</button>
+    <select id="pop-select"><option value="">All populations</option></select>
+    <span class="pill" id="status">idle</span>
+  </div>
+  <main id="main"></main>
+</div>
+<aside>
+  <div class="panel"><h2>Live Telemetry</h2><div id="aside-telemetry"></div></div>
+  <div class="panel"><h2>Selected Organism</h2><div id="organism-detail"><span class="pill">select from table</span></div></div>
+  <div class="panel"><h2>Recent Events</h2><div class="event-log" id="event-log"></div></div>
+</aside>
+</div>
+<script>
+const API="/api/v1";
+let state={overview:null,view:"overview",selectedOrg:null};
+async function api(path,opts){const r=await fetch(API+path,opts);if(!r.ok)throw new Error(await r.text());return r.json()}
+async function refresh(){setStatus("loading");try{
+  state.overview=await api("/overview");updateTelemetry();populateSelect();render();
+  const events=await api("/events?limit=30");
+  document.getElementById("event-log").innerHTML=events.slice().reverse().map(e=>`<div>[g${e.generation}] ${e.event_type} ${e.population||""}</div>`).join("");
+  setStatus("ok");
+}catch(err){setStatus("error: "+err.message)}}
+function setStatus(s){const el=document.getElementById("status");el.textContent=s;el.className="pill "+(s==="ok"?"good":s.startsWith("error")?"warn":"")}
+function updateTelemetry(){const o=state.overview||{};
+  document.getElementById("t-gen").textContent=o.generation??"—";
+  document.getElementById("t-orgs").textContent=o.total_organisms??"—";
+  document.getElementById("t-islands").textContent=o.island_count??"—";
+  const islands=o.islands||{};
+  document.getElementById("aside-telemetry").innerHTML=Object.entries(islands).map(([n,s])=>
+    `<div style="margin-bottom:.5rem"><strong>${n}</strong><div class="stat-label">size ${s.size} · best ${(s.best_fitness||0).toFixed(3)} · spp ${s.species_count}${s.extinct?' · <span class="pill warn">extinct</span>':""}</div></div>`).join("")||"<span class='pill'>no data</span>"}
+function populateSelect(){const sel=document.getElementById("pop-select");const cur=sel.value;
+  const islands=Object.keys((state.overview||{}).islands||{});
+  sel.innerHTML='<option value="">All populations</option>'+islands.map(n=>`<option value="${n}">${n}</option>`).join("");
+  if(islands.includes(cur))sel.value=cur}
+function render(){const view=state.view;const main=document.getElementById("main");const o=state.overview||{};const islands=o.islands||{};const popFilter=document.getElementById("pop-select").value;
+  if(view==="overview"){main.innerHTML=`<div class="grid2"><div class="panel"><h2>Experiment</h2><div class="stat">${o.experiment_id||"—"}</div><div class="stat-label">scale: ${o.scale||"—"} · device: ${o.device||"—"}</div></div><div class="panel"><h2>Aggregate</h2><div class="stat">${o.total_organisms??0}</div><div class="stat-label">organisms across ${o.island_count??0} islands</div></div></div><div class="panel"><h2>Islands</h2><table><thead><tr><th>Name</th><th>Size</th><th>Best</th><th>Mean</th><th>Diversity</th><th>Species</th></tr></thead><tbody>${Object.entries(islands).map(([n,s])=>`<tr><td>${n}</td><td>${s.size}</td><td>${(s.best_fitness||0).toFixed(4)}</td><td>${(s.mean_fitness||0).toFixed(4)}</td><td>${(s.genetic_diversity||0).toFixed(3)}</td><td>${s.species_count}</td></tr>`).join("")}</tbody></table></div>`}
+  else if(view==="populations"){const list=popFilter?{[popFilter]:islands[popFilter]}:islands;
+    main.innerHTML=Object.entries(list).map(([n,s])=>`<div class="panel"><h2>${n}</h2><canvas id="hist-${n}" height="140"></canvas><table style="margin-top:.75rem"><thead><tr><th>Rank</th><th>ID</th><th>Fitness</th><th>Nodes</th><th>Hybrid</th></tr></thead><tbody>${(s.top_organisms||[]).slice(0,15).map((o,i)=>`<tr style="cursor:pointer" onclick="selectOrg('${o.id}')"><td>${i+1}</td><td>${o.id.slice(0,10)}…</td><td>${o.adjusted_fitness.toFixed(4)}</td><td>${o.nodes}</td><td>${o.hybrid?'yes':''}</td></tr>`).join("")}</tbody></table></div>`).join("");
+    for(const [n,s] of Object.entries(list)){drawHistogram("hist-"+n,s.fitness_histogram||{})}}
+  else if(view==="control"){main.innerHTML=`<div class="panel"><h2>Simulation Control Room</h2><div style="display:flex;gap:.5rem;margin:1rem 0;flex-wrap:wrap"><button class="primary" onclick="doStep(1)">Advance 1</button><button onclick="doStep(5)">Advance 5</button><button onclick="doStep(10)">Advance 10</button><button onclick="doCheckpoint()">Checkpoint</button></div><div class="stat">${o.total_organisms??0}</div><div class="stat-label">organisms · gen ${o.generation??0} · scale ${o.scale}</div></div>`}
+  else if(view==="environment"){main.innerHTML=`<div class="panel"><h2>Environmental Field</h2><table><thead><tr><th>Island</th><th>Regime</th><th>Perturb</th><th>Catastrophe p</th></tr></thead><tbody>${Object.entries(islands).map(([n,s])=>{const r=s.regime||{};return `<tr><td>${n}</td><td>${r.name}</td><td>${r.perturbation_scale}</td><td>${r.catastrophe_probability}</td></tr>`}).join("")}</tbody></table></div>`}
+  else if(view==="migration"){const migs=o.migrations||[];main.innerHTML=`<div class="panel"><h2>Migration</h2><table><thead><tr><th>Gen</th><th>From</th><th>To</th><th>Count</th></tr></thead><tbody>${migs.map(m=>`<tr><td>${m.generation}</td><td>${m.source_pop}</td><td>${m.target_pop}</td><td>${m.count}</td></tr>`).join("")||"<tr><td colspan=4>No migrations yet</td></tr>"}</tbody></table></div>`}
+  else if(view==="diversity"){api("/diversity").then(d=>{const rows=d.populations||[];main.innerHTML=`<div class="panel"><h2>Diversity</h2><table><thead><tr><th>Pop</th><th>Diversity</th><th>Species</th><th>Size</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.name}</td><td>${r.diversity.toFixed(3)}</td><td>${r.species_count}</td><td>${r.size}</td></tr>`).join("")}</tbody></table></div>`})}
+  else if(view==="landscape"){const name=popFilter||Object.keys(islands)[0];main.innerHTML=`<div class="panel"><h2>Fitness Landscape · ${name||"—"}</h2><canvas id="c-land" height="200"></canvas></div>`;if(name)api("/landscape/"+name).then(d=>drawHistogram("c-land",d.histogram||{}))}
+  else if(view==="lineage"||view==="organism"){main.innerHTML=`<div class="panel"><h2>${view==="lineage"?"Lineage":"Organism"}</h2><p class="stat-label">Select an organism from Population Density.</p><div id="detail-area"></div></div>`;if(state.selectedOrg){if(view==="lineage")loadLineage(state.selectedOrg);else loadOrganism(state.selectedOrg)}}}
+function drawBarChart(id,items){const c=document.getElementById(id);if(!c)return;const ctx=c.getContext("2d");const dpr=window.devicePixelRatio||1;c.width=c.clientWidth*dpr;c.height=(+c.getAttribute("height")||160)*dpr;ctx.scale(dpr,dpr);const W=c.clientWidth,H=+c.getAttribute("height")||160;ctx.clearRect(0,0,W,H);if(!items.length)return;const max=Math.max(...items.map(i=>i.value),1e-9);const bw=Math.max(8,(W-40)/items.length-6);items.forEach((it,i)=>{const h=(it.value/max)*(H-40);const x=20+i*(bw+6);ctx.fillStyle="#3ecf8e";ctx.fillRect(x,H-20-h,bw,h)})}
+function drawHistogram(id,hist){const counts=hist.counts||[];drawBarChart(id,counts.map((v,i)=>({label:String(i),value:v})))}
+async function selectOrg(id){state.selectedOrg=id;const brief=await api("/organism/"+id);
+document.getElementById("organism-detail").innerHTML=`<div><strong>${id.slice(0,12)}…</strong></div><div class="stat-label">fit ${brief.adjusted_fitness?.toFixed(4)} · nodes ${brief.nodes}</div>`}
+async function loadLineage(id){const lin=await api("/lineage/"+id+"?depth=4");document.getElementById("detail-area").innerHTML=`<div class="stat-label">${lin.nodes.length} nodes · ${lin.edges.length} edges</div>`}
+async function loadOrganism(id){const d=await api("/organism/"+id+"?detail=1");document.getElementById("detail-area").innerHTML=`<div class="stat">${id.slice(0,16)}…</div><div class="stat-label">gen ${d.generation} · fit ${d.adjusted_fitness?.toFixed(4)}</div><pre style="font-size:.7rem;margin-top:.5rem;overflow:auto;max-height:300px">${JSON.stringify(d.traits,null,2)}</pre>`}
+async function doStep(n){setStatus("stepping…");await api("/control/step",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({generations:n})});await refresh()}
+async function doCheckpoint(){setStatus("checkpointing…");await api("/control/checkpoint",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});setStatus("checkpointed")}
+document.getElementById("nav").addEventListener("click",e=>{const btn=e.target.closest("button");if(!btn)return;state.view=btn.dataset.view;document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===state.view));render()});
+document.getElementById("btn-step").onclick=()=>doStep(1);
+document.getElementById("btn-step5").onclick=()=>doStep(5);
+document.getElementById("btn-refresh").onclick=refresh;
+document.getElementById("btn-checkpoint").onclick=doCheckpoint;
+document.getElementById("pop-select").onchange=render;
+refresh();
+</script>
+</body>
+</html>

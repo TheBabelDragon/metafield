@@ -2,7 +2,8 @@
 Genome representation for MetaField Genesis.
 
 NEAT-inspired structural + parametric + trait inheritance with
-stable innovation identifiers and acyclic feed-forward topology.
+stable innovation identifiers. Default topology is acyclic feed-forward;
+recurrent/cyclic genomes are supported only with explicit recurrent evaluation semantics.
 """
 
 from __future__ import annotations
@@ -326,10 +327,22 @@ class NeuralPhenotype(torch.nn.Module):
         self.output_ids = [nid for nid, ng in genome.nodes.items() if ng.node_type == NodeType.OUTPUT]
         self.bias_ids = [nid for nid, ng in genome.nodes.items() if ng.node_type == NodeType.BIAS]
         self.hidden_ids = [nid for nid, ng in genome.nodes.items() if ng.node_type == NodeType.HIDDEN]
+        self.is_recurrent = False
+        self.recurrent_steps = 1
         try:
             self.eval_order = genome.topological_order()
         except ValueError:
-            self.eval_order = self.bias_ids + self.input_ids + self.hidden_ids + self.output_ids
+            # Explicit recurrent semantics: do NOT silently substitute a single sorted-node pass.
+            # Use a fixed activation relaxation schedule over enabled edges.
+            self.is_recurrent = True
+            self.recurrent_steps = max(2, len(self.hidden_ids) + 2)
+            # Deterministic order for recurrent relaxation: bias, inputs, hidden (by id), outputs (by id)
+            self.eval_order = (
+                list(self.bias_ids)
+                + list(self.input_ids)
+                + sorted(self.hidden_ids)
+                + sorted(self.output_ids)
+            )
 
     def _act(self, x: torch.Tensor, act: Activation) -> torch.Tensor:
         if act == Activation.LINEAR:
@@ -357,13 +370,32 @@ class NeuralPhenotype(torch.nn.Module):
         for i, iid in enumerate(self.input_ids):
             if i < x.shape[1]:
                 state[:, self.id_to_idx[iid]] = x[:, i]
-        for nid in self.eval_order:
-            if nid in self.input_ids or nid in self.bias_ids:
-                continue
-            idx = self.id_to_idx[nid]
-            incoming = (state * self.W[idx].unsqueeze(0)).sum(dim=1)
-            act = self.activations.get(nid, Activation.TANH)
-            state[:, idx] = self._act(incoming, act)
+
+        def _one_pass(st: torch.Tensor) -> torch.Tensor:
+            for nid in self.eval_order:
+                if nid in self.input_ids or nid in self.bias_ids:
+                    continue
+                idx = self.id_to_idx[nid]
+                incoming = (st * self.W[idx].unsqueeze(0)).sum(dim=1)
+                act = self.activations.get(nid, Activation.TANH)
+                st = st.clone()
+                st[:, idx] = self._act(incoming, act)
+            return st
+
+        if not self.is_recurrent:
+            state = _one_pass(state)
+        else:
+            # Explicit recurrent/cyclic evaluation: repeated activation relaxation.
+            # Inputs/bias remain clamped each step; hidden/output update jointly.
+            for _ in range(self.recurrent_steps):
+                # Re-clamp inputs/bias so they are not overwritten by cycles into them
+                for bid in self.bias_ids:
+                    state[:, self.id_to_idx[bid]] = 1.0
+                for i, iid in enumerate(self.input_ids):
+                    if i < x.shape[1]:
+                        state[:, self.id_to_idx[iid]] = x[:, i]
+                state = _one_pass(state)
+
         out = torch.stack([state[:, self.id_to_idx[oid]] for oid in self.output_ids], dim=1)
         if squeeze:
             out = out.squeeze(0)

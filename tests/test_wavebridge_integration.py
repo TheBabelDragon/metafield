@@ -14,10 +14,21 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-_WAVEBRIDGE_ROOT = Path("/home/workdir/artifacts/wavebridge")
-if _WAVEBRIDGE_ROOT.exists() and str(_WAVEBRIDGE_ROOT) not in sys.path:
-    sys.path.insert(0, str(_WAVEBRIDGE_ROOT))
+pytest.importorskip("wavebridge", reason="wavebridge optional dependency not installed")
+
+import os
+_WAVEBRIDGE_CANDIDATES = [
+    Path(os.environ["WAVEBRIDGE_ROOT"]) if os.environ.get("WAVEBRIDGE_ROOT") else None,
+    Path("/home/workdir/artifacts/wavebridge"),
+    Path(__file__).resolve().parents[1].parent / "wavebridge",
+]
+for _WAVEBRIDGE_ROOT in _WAVEBRIDGE_CANDIDATES:
+    if _WAVEBRIDGE_ROOT is not None and _WAVEBRIDGE_ROOT.exists():
+        if str(_WAVEBRIDGE_ROOT) not in sys.path:
+            sys.path.insert(0, str(_WAVEBRIDGE_ROOT))
+        break
 
 _META_ROOT = Path(__file__).resolve().parents[1]
 if str(_META_ROOT) not in sys.path:

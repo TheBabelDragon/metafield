@@ -154,3 +154,6 @@ Thumbs.db
 # Cached vendor bodies pulled by the temporary bootstraps
 .meta_field_sim_torch.*.py
 .meta_field_distributed.v*.py
+
+# Genesis checkpoints and local run artifacts
+checkpoints/

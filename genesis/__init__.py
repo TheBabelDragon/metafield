@@ -1,7 +1,8 @@
 """
-MetaField Genesis v0.1 — Artificial heredity and neural population engine.
+MetaField Genesis — Artificial heredity and neural population engine.
 
-Breeding-first evolution of neural organisms inside MetaField's simulated field.
+v0.2 adds scalable vectorized evaluation, multi-population ecosystems,
+checkpointing, a versioned observation API, and the Genesis Observatory.
 """
 
 from .genome import Genome, NodeGene, ConnectionGene, TraitGene, InnovationTracker
@@ -13,6 +14,10 @@ from .fitness import FitnessVector, FitnessEvaluator, MultiObjectiveFitness
 from .speciation import Species, SpeciationEngine
 from .config import GenesisConfig
 from .provenance import InheritanceReport, GeneProvenance
+from .vectorized import VectorizedFitnessEvaluator, BatchedPhenotype
+from .checkpoint import CheckpointStore, CheckpointMeta, CheckpointRestoreError
+from .ecosystem import Ecosystem, EcosystemConfig, EnvironmentRegime, IslandPopulation
+from .observation import ObservationAPI
 
 __all__ = [
     "Genome",
@@ -32,6 +37,16 @@ __all__ = [
     "GenesisConfig",
     "InheritanceReport",
     "GeneProvenance",
+    "VectorizedFitnessEvaluator",
+    "BatchedPhenotype",
+    "CheckpointStore",
+    "CheckpointMeta",
+    "CheckpointRestoreError",
+    "Ecosystem",
+    "EcosystemConfig",
+    "EnvironmentRegime",
+    "IslandPopulation",
+    "ObservationAPI",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

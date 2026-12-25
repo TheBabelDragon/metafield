@@ -60,22 +60,33 @@ class FitnessVector:
 
 
 class FieldEnvironment:
-    """Deterministic simulated field for organism evaluation."""
+    """Deterministic simulated field for organism evaluation.
+
+    Each episode/organism uses an independently seeded Python RNG and
+    torch.Generator. No global torch RNG state is read or written.
+    """
 
     def __init__(self, input_size: int = 8, output_size: int = 4, seed: int = 0):
         self.input_size = input_size
         self.output_size = output_size
+        self.base_seed = int(seed)
         self.rng = random.Random(seed)
-        self.torch_gen = torch.Generator()
+        self.torch_gen = torch.Generator(device="cpu")
         self.torch_gen.manual_seed(seed)
+
+    def _bind_seed(self, seed: int) -> None:
+        """Rebind both RNGs to an explicit seed (independent stream)."""
+        self.rng = random.Random(int(seed) & 0x7FFFFFFF)
+        self.torch_gen = torch.Generator(device="cpu")
+        self.torch_gen.manual_seed(int(seed) & 0x7FFFFFFF)
 
     def reset(self, seed: Optional[int] = None) -> torch.Tensor:
         if seed is not None:
-            self.rng = random.Random(seed)
-            self.torch_gen.manual_seed(seed)
+            self._bind_seed(seed)
         t = torch.linspace(0, 2 * math.pi, self.input_size)
         phase = self.rng.uniform(0, 2 * math.pi)
-        obs = torch.sin(t + phase) + 0.1 * torch.randn(self.input_size, generator=self.torch_gen)
+        noise = torch.randn(self.input_size, generator=self.torch_gen)
+        obs = torch.sin(t + phase) + 0.1 * noise
         return obs
 
     def step(self, obs: torch.Tensor, action: torch.Tensor) -> Tuple[torch.Tensor, float]:
@@ -83,7 +94,8 @@ class FieldEnvironment:
         next_obs = torch.roll(obs, shifts=shift) * 0.9
         if action.numel() >= 1:
             influence = action.mean() * 0.15
-            next_obs = next_obs + influence + 0.05 * torch.randn(next_obs.shape, generator=self.torch_gen)
+            noise = torch.randn(next_obs.shape, generator=self.torch_gen)
+            next_obs = next_obs + influence + 0.05 * noise
         target = torch.roll(obs, shifts=shift) * 0.9
         return next_obs, target
 
@@ -138,7 +150,8 @@ class FitnessEvaluator:
 
     def evaluate(self, organism: Organism, generation: int = 0) -> FitnessVector:
         cfg = self.config
-        base_seed = (organism.seed + generation * 10007) % (2**31)
+        # Independent stream per organism × generation; episodes are further offset.
+        base_seed = (int(organism.seed) ^ (generation * 10007) ^ (cfg.seed * 9176)) % (2**31)
 
         pred_scores = []
         adapt_scores = []
@@ -147,7 +160,7 @@ class FitnessEvaluator:
         rob_scores = []
 
         for ep in range(cfg.eval_episodes):
-            seed = base_seed + ep * 17
+            seed = (int(organism.seed) ^ (generation * 10007) ^ (ep * 17) ^ (cfg.seed * 9176)) % (2**31)
             stats = self.env.episode(
                 organism,
                 horizon=cfg.eval_horizon,
@@ -171,8 +184,6 @@ class FitnessEvaluator:
         if "exploration" in organism.genome.traits:
             novelty = 0.3 + 0.7 * organism.genome.traits["exploration"].value
 
-        # Specialization is reported separately; do not inject arbitrary
-        # bonuses into measured task fitness.
         gen_score = sum(pred_scores) / len(pred_scores)
 
         fv = FitnessVector(
