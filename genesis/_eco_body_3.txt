@@ -1,0 +1,52 @@
+ self.pop.organisms[: max(1, len(self.pop.organisms) // 10)]
+        self.pop.organisms = survivors
+        self.pop._id_set = {o.id for o in survivors}
+        self.event_log.append({
+            "type": "catastrophe", "generation": self.pop.generation,
+            "survivors": len(survivors),
+        })
+
+    def export_migrants(self, n: int) -> List[Organism]:
+        if n <= 0 or not self.pop.organisms:
+            return []
+        ranked = sorted(self.pop.organisms, key=lambda o: o.adjusted_fitness, reverse=True)
+        n = min(n, max(1, len(ranked) // 5))
+        chosen = ranked[:n]
+        migrants = [o.clone(new_id=False) for o in chosen]
+        keep_ids = {o.id for o in chosen}
+        self.pop.organisms = [o for o in self.pop.organisms if o.id not in keep_ids]
+        self.pop._id_set = {o.id for o in self.pop.organisms}
+        return migrants
+
+    def receive_migrants(self, migrants: List[Organism]) -> List[Organism]:
+        rejected = []
+        for m in migrants:
+            if m.id in self.pop._id_set:
+                rejected.append(m)
+                continue
+            try:
+                self.pop._register(m)
+            except Exception:
+                rejected.append(m)
+                raise
+        return rejected
+
+    def snapshot(self) -> Dict[str, Any]:
+        fits = [o.adjusted_fitness for o in self.pop.organisms] if self.pop.organisms else [0.0]
+        return {
+            "name": self.name,
+            "population_size": len(self.pop.organisms),
+            "generation": self.pop.generation,
+            "best_fitness": max(fits),
+            "mean_fitness": sum(fits) / max(len(fits), 1),
+            "extinct": self.extinct,
+            "regime": self.regime.to_dict(),
+            "events": list(self.event_log[-20:]),
+        }
+
+    def to_state_dict(self):
+        from .checkpoint_rng import capture_population_rng, capture_rng_bundle
+        return {
+            "name": self.name,
+            "regime": self.regime.to_dict(),
+     
