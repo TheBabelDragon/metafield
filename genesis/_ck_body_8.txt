@@ -7,7 +7,7 @@
                     f"rollback_errors={rollback_errors}"
                 ) from exp
             raise
-        except Exception as exc:
+        except Exception as exp:
             try:
                 _rollback()
             except Exception as rb_exc:
