@@ -50,23 +50,24 @@ python examples/genesis_scale_benchmark.py --scale development --device auto
 
 ## Measured benchmarks (agent host, CPU)
 
-Fresh measurement 2026-12-23 on:
+Re-measured 2026-12-25 qualification pass on:
 
 - platform: Linux-6.12.8-x86_64-with-glibc2.39
 - python: 3.12.3
 - torch: 2.12.0+cu130
 - cuda_available: **false** (CPU only; no GPU on this host)
 - cpu: x86_64
+- full test suite: **155 passed, 4 skipped**
 
 | Scale        | Device | pop | episodes | horizon | wall_s | orgs/s | Status |
 |--------------|--------|-----|----------|---------|--------|--------|--------|
-| smoke        | cpu    | 32  | 2        | 8       | 0.29   | 111    | measured |
-| development  | cpu    | 1000| 2        | 8       | 7.51   | 133    | measured |
+| smoke        | cpu    | 32  | 2        | 8       | 0.42   | 77     | measured |
+| development  | cpu    | 1000| 2        | 8       | 9.91   | 101    | measured |
 | workstation  | —      | 10k | —        | —       | —      | —      | **target only** — not measured |
 | heavy        | —      | 100k| —        | —       | —      | —      | **target only** — not measured |
 | distributed  | —      | 1M+ | —        | —       | —      | —      | **target only** — needs BabelStack |
 
-These are **measured** results only. Unmeasured scales are targets, never claimed capabilities.
+These are **measured** results only. Unmeasured scales are targets, never claimed capabilities. Throughput varies with host load; both measurements used the vectorized CPU path.
 
 ## Commands
 
