@@ -1,0 +1,45 @@
+fo = json.loads(latest.read_text())
+        return self.load(info["path"])
+
+    def restore_population(
+        self, data: Dict[str, Any]
+    ) -> tuple[List[Organism], InnovationTracker, GenesisConfig, CheckpointMeta, Any]:
+        validate_checkpoint_payload(data, require_rng_bundle=False)
+        config = GenesisConfig.from_dict(data["config"])
+        innov = InnovationTracker()
+        innov.load_state_dict(data["innovation"])
+        organisms = [Organism.from_dict(d) for d in data["organisms"]]
+        meta = CheckpointMeta.from_dict(data["meta"])
+        rng_state = data.get("rng_state")
+        return organisms, innov, config, meta, rng_state
+
+    def restore_into_population(self, data: Dict[str, Any], population) -> CheckpointMeta:
+        """Atomically restore into a live Population.
+
+        Stages reconstructed state offline. Snapshots the live population before
+        mutation including attribute presence flags. On any failure the original
+        population is restored exactly. Rollback attempts every step even if an
+        earlier step fails; both apply and rollback errors are reported.
+        """
+        import torch
+        import random as _random
+
+        validate_checkpoint_payload(data, require_rng_bundle=False)
+        if data.get("rng_bundle"):
+            _validate_rng_bundle(data["rng_bundle"], population=population)
+
+        try:
+            organisms, innov, config, meta, rng_state = self.restore_population(data)
+        except CheckpointRestoreError:
+            raise
+        except Exception as exc:
+            raise CheckpointRestoreError(f"failed to stage restored population: {exc}") from exc
+
+        snap = {
+            "config": population.config,
+            "innov": population.innov,
+            "organisms": list(population.organisms),
+            "id_set": set(population._id_set),
+            "generation": population.generation,
+            "rng": population.rng.getstate(),
+            "python_global_rng": _random.getstate()
