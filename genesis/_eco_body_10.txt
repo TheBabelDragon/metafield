@@ -1,0 +1,49 @@
+notes:
+                raise RuntimeError(
+                    f"migration failed ({outer_exc}); pending-group recovery notes: "
+                    + "; ".join(outer_notes)
+                ) from outer_exc
+            raise
+
+    def step(self) -> Dict[str, Any]:
+        reports = {}
+        for name, island in self.islands.items():
+            if not island.extinct:
+                reports[name] = island.step().to_dict()
+        self.generation += 1
+        for island in self.islands.values():
+            if island.pop.generation < self.generation:
+                island.pop.generation = self.generation
+        if (self.eco_config.migration_interval > 0 and
+                self.generation % self.eco_config.migration_interval == 0):
+            self._migrate()
+        if (self.eco_config.checkpoint_interval > 0 and
+                self.generation % self.eco_config.checkpoint_interval == 0):
+            self.checkpoint()
+        snap = self.snapshot()
+        self.history.append(snap)
+        return snap
+
+    def run(self, generations: int) -> List[Dict[str, Any]]:
+        return [self.step() for _ in range(generations)]
+
+    def checkpoint(self, notes: str = ""):
+        """Persist per-island and full-ecosystem checkpoints.
+
+        Returns a dict with ``island_paths`` (per non-extinct island) and
+        ``ecosystem_path`` (full ecosystem file) for observatory/clients.
+        """
+        island_paths = {}
+        for name, island in self.islands.items():
+            if island.extinct:
+                continue
+            rng_bundle = capture_rng_bundle(population=island.pop)
+            path = self.checkpoint_store.save(
+                experiment_id=f"{self.eco_config.experiment_id}_{name}",
+                generation=self.generation,
+                organisms=island.pop.organisms,
+                innov=self.shared_innov,
+                config=island.config,
+                history=[r for r in self.history[-5:]],
+                notes=notes,
+                rete
