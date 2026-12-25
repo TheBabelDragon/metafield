@@ -1,10 +1,41 @@
 """Multi-population evolutionary ecosystems with migration, regimes, and events."""
-# Multi-part compressed source (size-safe sequential restore).
-import zlib as _zlib, base64 as _base64
-from pathlib import Path as _Path
-_dir = _Path(__file__).resolve().parent
-_parts = [(_dir / f"_eco_p{i}.txt").read_text().strip() for i in range(1, 8)]
-_src = _zlib.decompress(_base64.b64decode("".join(_parts)))
-_fname = str(_Path(__file__).resolve())
-exec(compile(_src, _fname, "exec"), globals())
-del _zlib, _base64, _Path, _dir, _parts, _src, _fname
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+import uuid
+
+from .config import GenesisConfig
+from .genome import InnovationTracker
+from .organism import Organism
+from .population import Population, GenerationReport
+from .checkpoint import CheckpointStore, capture_rng_bundle, restore_rng_bundle
+from .vectorized import VectorizedFitnessEvaluator, resolve_device
+
+
+@dataclass
+class EnvironmentRegime:
+    name: str = "default"
+    fitness_weights: Dict[str, float] = field(default_factory=lambda: {
+        "prediction": 1.0, "adaptation": 0.8, "stability": 0.6,
+        "efficiency": 0.4, "novelty": 0.5, "generalization": 0.7, "robustness": 0.5,
+    })
+    perturbation_scale: float = 0.1
+    catastrophe_probability: float = 0.0
+    catastrophe_mortality: float = 0.3
+    resource_level: float = 1.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "fitness_weights": dict(self.fitness_weights),
+            "perturbation_scale": self.perturbation_scale,
+            "catastrophe_probability": self.catastrophe_probability,
+            "catastrophe_mortality": self.catastrophe_mortality,
+            "resource_level": self.resource_level,
+        }
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "EnvironmentRegime":
+        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
