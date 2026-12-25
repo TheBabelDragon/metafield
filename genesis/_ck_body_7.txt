@@ -1,0 +1,43 @@
+ulation.innov = innov
+            population.breeding.innov = innov
+            population.breeding.config = config
+            if hasattr(population, "selection"):
+                population.selection.config = config
+            if hasattr(population, "speciation"):
+                population.speciation.config = config
+            if hasattr(population, "evaluator"):
+                population.evaluator.config = config
+            population.organisms = organisms
+            population._id_set = {o.id for o in organisms}
+            population.generation = meta.generation
+            population._vec_eval = None
+
+            if rng_state is not None:
+                if isinstance(rng_state, list):
+                    version = rng_state[0]
+                    internal = tuple(rng_state[1]) if isinstance(rng_state[1], list) else rng_state[1]
+                    gauss = rng_state[2] if len(rng_state) > 2 else None
+                    population.rng.setstate((version, internal, gauss))
+                else:
+                    population.rng.setstate(rng_state)
+            population.breeding.rng = population.rng
+            population.selection.rng = population.rng
+            population.speciation.rng = population.rng
+
+            torch_state = data.get("torch_rng_state")
+            if torch_state is not None:
+                if not isinstance(torch_state, list):
+                    raise CheckpointRestoreError("torch_rng_state must be a list of bytes")
+                population._torch_rng_state = torch.tensor(torch_state, dtype=torch.uint8)
+                torch.set_rng_state(population._torch_rng_state)
+
+            if "history" in data:
+                population._checkpoint_history = data.get("history") or []
+
+            if data.get("rng_bundle"):
+                restore_rng_bundle(data["rng_bundle"], population=population)
+        except CheckpointRestoreError as exc:
+            try:
+                _rollback()
+            except Exception as rb_exc:
+       
