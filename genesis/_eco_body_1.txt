@@ -1,0 +1,53 @@
+return cls(generation=int(d["generation"]), source_pop=str(d["source_pop"]),
+                   target_pop=str(d["target_pop"]), migrant_ids=list(d.get("migrant_ids", [])),
+                   count=int(d.get("count", len(d.get("migrant_ids", [])))))
+
+
+@dataclass
+class EcosystemConfig:
+    experiment_id: str = field(default_factory=lambda: str(uuid.uuid4())[:12])
+    population_configs: List[Dict[str, Any]] = field(default_factory=list)
+    migration_rate: float = 0.02
+    migration_interval: int = 5
+    inter_population_breeding: bool = False
+    inter_breed_rate: float = 0.01
+    device: str = "auto"
+    checkpoint_dir: str = "checkpoints/genesis"
+    checkpoint_interval: int = 10
+    retention: str = "full"
+    scale: str = "development"
+
+    SCALE_SIZES = {
+        "development": 1_000,
+        "workstation": 10_000,
+        "heavy": 100_000,
+        "distributed": 1_000_000,
+    }
+
+    def default_pop_size(self) -> int:
+        return self.SCALE_SIZES.get(self.scale, 1_000)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "experiment_id": self.experiment_id,
+            "population_configs": list(self.population_configs),
+            "migration_rate": self.migration_rate,
+            "migration_interval": self.migration_interval,
+            "inter_population_breeding": self.inter_population_breeding,
+            "inter_breed_rate": self.inter_breed_rate,
+            "device": self.device,
+            "checkpoint_dir": self.checkpoint_dir,
+            "checkpoint_interval": self.checkpoint_interval,
+            "retention": self.retention,
+            "scale": self.scale,
+        }
+
+    @classmethod
+    def from_dict(cls, d):
+        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+
+
+class IslandPopulation:
+    def __init__(self, name: str, config: GenesisConfig, regime: Optional[EnvironmentRegime] = None,
+                 shared_innov: Optional[InnovationTracker] = None, device: str = "auto"):
+        self.name =
