@@ -1,0 +1,43 @@
+ accepted_ids: List[str] = []
+                in_flight: List = list(migrants)
+                active = (src_name, tgt_name, in_flight)
+                hard_error: Exception | None = None
+                while in_flight:
+                    m = in_flight[0]
+                    if m.id in tgt.pop._id_set:
+                        try:
+                            if m.id not in src.pop._id_set:
+                                src.pop._register(m)
+                        except Exception as exc:
+                            hard_error = exc
+                            break
+                        in_flight.pop(0)
+                        continue
+                    try:
+                        tgt.pop._register(m)
+                    except Exception as exc:
+                        if m.id in tgt.pop._id_set or any(o.id == m.id for o in tgt.pop.organisms):
+                            tgt.pop.organisms = [o for o in tgt.pop.organisms if o.id != m.id]
+                            tgt.pop._id_set.discard(m.id)
+                        hard_error = exc
+                        break
+                    in_flight.pop(0)
+                    accepted_ids.append(m.id)
+                if accepted_ids:
+                    self.migration_log.append(MigrationEvent(
+                        generation=self.generation,
+                        source_pop=src_name,
+                        target_pop=tgt_name,
+                        migrant_ids=list(accepted_ids),
+                        count=len(accepted_ids),
+                    ))
+                recovery_notes = self._return_migrants_to_source(
+                    src, in_flight, destination=tgt_name
+                )
+                # Group fully handled (accepted + recovered/unrecovered accounted).
+                pending.pop(0)
+                active = None
+                unrecovered = [n for n in recovery_notes if n.startswith("UNRECOVERED")]
+                if unrecovered:
+                    detail = "; ".join(recovery_notes)
+ 
