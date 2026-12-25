@@ -1,0 +1,47 @@
+    Prefers ``_register``. On register failure, attempts atomic force-insert.
+        Never silently drops migrants. If both register and force-insert fail, the
+        migrant is retained on ``self._unrecovered_migrants`` with full context
+        (source, destination, generation, organism) for explicit retry.
+
+        Returns a list of diagnostic messages (empty on clean recovery).
+        """
+        notes: List[str] = []
+        if not hasattr(self, "_unrecovered_migrants"):
+            self._unrecovered_migrants = []
+        for m in migrants:
+            if m.id in src.pop._id_set:
+                continue
+            reg_exc: Exception | None = None
+            try:
+                src.pop._register(m)
+                continue
+            except Exception as exc:
+                reg_exc = exc
+            if m.id in src.pop._id_set:
+                notes.append(
+                    f"migrant {m.id} appeared on {src.name} during failed register: {reg_exc}"
+                )
+                continue
+            try:
+                prev_orgs = src.pop.organisms
+                prev_ids = src.pop._id_set
+                try:
+                    src.pop.organisms = list(prev_orgs) + [m]
+                    src.pop._id_set = set(prev_ids) | {m.id}
+                except Exception:
+                    src.pop.organisms = prev_orgs
+                    src.pop._id_set = prev_ids
+                    raise
+                notes.append(
+                    f"force-inserted migrant {m.id} into {src.name} after "
+                    f"register failure: {type(reg_exc).__name__}: {reg_exc}"
+                )
+            except Exception as force_exc:
+                self._unrecovered_migrants.append({
+                    "migrant_id": m.id,
+                    "source": src.name,
+                    "destination": destination,
+                    "generation": self.generation,
+                    "organism": m,
+                    "register_error": repr(reg_exc),
+           
