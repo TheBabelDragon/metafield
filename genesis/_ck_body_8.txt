@@ -5,7 +5,7 @@
                 raise CheckpointRestoreError(
                     f"restore failed and rollback had errors: restore={exc}; "
                     f"rollback_errors={rollback_errors}"
-                ) from exp
+                ) from exc
             raise
         except Exception as exp:
             try:
