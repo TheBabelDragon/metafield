@@ -37,12 +37,33 @@ def test_profiles_define_expected_totals(qual):
     ws = qual.PROFILES["workstation"]
     assert ws["islands"] * ws["pop_per_island"] == 10_000
     assert ws["measured_default"] is False
+    assert ws["requires_allow_workstation"] is True
 
 
 def test_hardware_report_keys(qual):
     info = qual.hardware_report()
-    for key in ("platform", "python", "cpu", "cuda_available", "torch"):
+    for key in (
+        "platform",
+        "python",
+        "cpu",
+        "cuda_available",
+        "torch",
+        "resource_module_available",
+    ):
         assert key in info
+
+
+def test_optional_resource_does_not_fail_benchmark(qual, tmp_path, monkeypatch):
+    monkeypatch.setattr(qual, "_resource_mod", None)
+    report = qual.run_qualification(
+        "smoke",
+        device="cpu",
+        seed=22,
+        checkpoint_dir=str(tmp_path / "ck_res"),
+    )
+    assert report["status"] == "completed", report.get("errors")
+    assert report["peak_memory_mb"] is None
+    assert report["peak_memory_available"] is False
 
 
 def test_smoke_qualification_completes(qual, tmp_path):
@@ -66,14 +87,47 @@ def test_smoke_qualification_completes(qual, tmp_path):
     ):
         assert report["phases"][phase]["ok"] is True, phase
     assert report["checkpoint"]["size_bytes"] > 0
+    assert report["phases"]["checkpoint_write"]["validated"] is True
+    assert report["phases"]["checkpoint_restore"]["identity_match"] is True
     assert (
         report["checkpoint"]["resume_generation"]
         == report["phases"]["evolution"]["generation"] + 1
     )
     assert report["observation"]["total_organisms"] == report["requested_total_organisms"]
-    assert report["organisms_per_second"] > 0
+    assert report["throughput"]["is_estimate"] is True
+    assert report["throughput"]["confirmed_evaluations"] is None
+    assert report["organisms_per_second_estimate"] > 0
     assert "initialization" in report["timings_s"]
-    json.dumps(report)  # must be serializable
+    json.dumps(report)
+
+
+def test_migration_timing_uses_real_boundary(qual, tmp_path):
+    report = qual.run_qualification(
+        "smoke",
+        device="cpu",
+        seed=9,
+        checkpoint_dir=str(tmp_path / "ck_mig"),
+    )
+    assert report["status"] == "completed"
+    assert report["migration"]["timing_boundary"] == "Ecosystem._migrate"
+    assert report["migration"]["timed_calls"] >= 1
+    assert report["migration"]["total_duration_s"] >= 0.0
+    assert isinstance(report["migration"]["durations_s"], list)
+
+
+def test_throughput_labeled_as_estimate(qual, tmp_path):
+    report = qual.run_qualification(
+        "smoke",
+        device="cpu",
+        seed=13,
+        checkpoint_dir=str(tmp_path / "ck_tp"),
+    )
+    assert report["status"] == "completed"
+    tp = report["throughput"]
+    assert tp["is_estimate"] is True
+    assert tp["confirmed_evaluations"] is None
+    assert "estimate" in tp["metric"] or tp["is_estimate"]
+    assert "not a confirmed" in tp["definition"].lower() or "not a confirmed" in tp["definition"]
 
 
 def test_max_organisms_safeguard_skips(qual, tmp_path):
@@ -90,6 +144,19 @@ def test_max_organisms_safeguard_skips(qual, tmp_path):
     assert "exceeds" in report["reason"]
 
 
+def test_api_workstation_requires_allow(qual, tmp_path):
+    denied = qual.run_qualification(
+        "workstation",
+        device="cpu",
+        seed=2,
+        checkpoint_dir=str(tmp_path / "ck_ws"),
+        allow_workstation=False,
+    )
+    assert denied["status"] == "skipped"
+    assert denied["measured"] is False
+    assert "allow_workstation" in denied["reason"]
+
+
 def test_checkpoint_resume_identity(qual, tmp_path):
     report = qual.run_qualification(
         "smoke",
@@ -100,6 +167,7 @@ def test_checkpoint_resume_identity(qual, tmp_path):
     assert report["status"] == "completed"
     ck_path = Path(report["checkpoint"]["write_path"])
     assert ck_path.exists()
+    assert ck_path.stat().st_size > 0
     assert report["checkpoint"]["resume_organisms"] >= 1
 
 
