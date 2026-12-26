@@ -75,6 +75,8 @@ These are **measured** results only. Unmeasured scales are targets, never claime
 python examples/genesis_breeding_demo.py --pop 100 --gens 10 --seed 42
 python examples/genesis_ecosystem_demo.py --islands 2 --pop 50 --gens 5
 python examples/genesis_scale_benchmark.py --all-safe --device auto
+python examples/genesis_workstation_qualification.py --profile smoke --device cpu
+python examples/genesis_workstation_qualification.py --profile workstation --allow-workstation --device cpu
 python examples/genesis_observatory_server.py --pop 40 --port 8765
 python -m pytest tests/test_genesis_correctness.py tests/test_genesis.py tests/test_genesis_harness.py tests/test_genesis_massive.py -q
 ```
@@ -88,3 +90,34 @@ python -m pytest tests/test_genesis_correctness.py tests/test_genesis.py tests/t
 - Simulation, observation, persistence, rendering independently testable.
 - Modular for eventual distributed execution across BabelStack.
 - No broad exception suppression on the vectorized evaluation path.
+
+## Ecosystem qualification (workstation path)
+
+End-to-end multi-island lifecycle (init → evolve → migrate → observe →
+checkpoint → restore → resume) is exercised by
+`examples/genesis_workstation_qualification.py`.
+
+| Profile       | Total organisms | Default in CI | Claim until measured |
+|---------------|-----------------|---------------|----------------------|
+| smoke         | 32              | yes           | measured when run completes |
+| development   | 1,000           | opt-in        | measured when run completes |
+| workstation   | 10,000          | opt-in + `--allow-workstation` / `allow_workstation=True` | **target only** until a completed JSON report exists |
+
+Commands:
+
+```bash
+python examples/genesis_workstation_qualification.py --profile smoke --device cpu
+python examples/genesis_workstation_qualification.py --profile workstation --allow-workstation --device cpu
+```
+
+Resource safeguard: `--max-organisms N` skips profiles above the limit.
+Both the CLI and the Python API reject unapproved workstation runs
+(`status=skipped`, `measured=false`).
+
+JSON reports set `status` to `completed` | `failed` | `skipped` and never
+mark unmeasured scales as supported. Throughput is reported as an
+**estimate** (`population × generations / wall_s`) unless an evaluator
+confirms exact evaluation counts. Peak memory uses optional `resource`
+support and is reported as unavailable when the module is missing.
+Migration duration is timed at the actual `_migrate()` boundary when
+migration runs; otherwise it is omitted (not invented).

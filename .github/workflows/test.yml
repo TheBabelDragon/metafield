@@ -38,6 +38,8 @@ jobs:
             tests/test_genesis_strict_safety.py \
             tests/test_genesis_retry.py \
             tests/test_genesis_cross_component.py \
+            tests/test_genesis_readable_imports.py \
+            tests/test_genesis_workstation_qualification.py \
             -q --tb=short
       - name: Project schema / contract tests
         env:
